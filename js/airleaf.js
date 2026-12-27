@@ -337,7 +337,15 @@ export class LeafLight {
     this.fl = [null, null];
     this.domeK = [1, 1, 1]; // how much of the day the lamps leave in the room, and of the window's
     this.keyK = 1;
+    this.cpuSkip = 1;
+    this.outlineStep = 2;
+    this._tick = 0;
     this.rest();
+  }
+
+  setQuality(p) {
+    this.cpuSkip = p.leafCpuSkip || 1;
+    this.outlineStep = p.leafOutlineStep || 1;
   }
 
   /** No leaf in the air: the pages see the whole room. */
@@ -378,9 +386,11 @@ export class LeafLight {
   update(sheets, shape, tops, glow, rho = 0.76, tau = 0.2) {
     const n = Math.min(MAXL, sheets.length);
     if (!n) {
+      this._tick = 0;
       if (!this.quiet) this.rest();
       return;
     }
+    if (this.cpuSkip > 1 && !this.quiet && this._tick++ % this.cpuSkip !== 0) return;
     this.quiet = false;
     const { rig, key, fl } = this;
     this.W = shape.d.Wp;
@@ -467,8 +477,13 @@ export class LeafLight {
         }
         return;
       }
-      for (let k = 0; k < OUTLINE.length; k++) {
+      const step = this.outlineStep || 1;
+      for (let k = 0; k < OUTLINE.length; k += step) {
         const a = OUTLINE[back ? OUTLINE.length - 1 - k : k] * 3;
+        add(S.p[a], S.p[a + 1], S.p[a + 2]);
+      }
+      if (step > 1 && (OUTLINE.length - 1) % step !== 0) {
+        const a = OUTLINE[back ? 0 : OUTLINE.length - 1] * 3;
         add(S.p[a], S.p[a + 1], S.p[a + 2]);
       }
     };
@@ -740,16 +755,20 @@ vec2 pageCoarse(float st, float v) {
 `;
 
 // ------------------------------------------------------------------ shadow on the pages
-const KEYS = 51; // lights over the window; each takes 5/255 of its light away where the leaf stands in it
-const FLAMES = 17; // over each flame; 15/255 each
-const PASSES = KEYS + 2 * FLAMES;
+const MAX_KEYS = 51; // max lights over the window (Ultra profile)
+const MAX_FLAMES = 17; // max lights over each flame (Ultra profile)
+const MAX_PASSES = MAX_KEYS + 2 * MAX_FLAMES;
 
 export class LeafShade {
   /** halfW, halfH: how far from the gutter's middle the shadow is kept (cm), on the pages' level. */
   constructor(halfW = 24, halfH = 17) {
     this.half = new THREE.Vector2(halfW, halfH);
     this.at = new THREE.Vector4(halfW, halfH, 0, 0); // … and how far shadows slide per cm further down
-    this.target = new THREE.WebGLRenderTarget(384, 272, { samples: 4, depthBuffer: true, generateMipmaps: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter });
+    this.keys = 17;
+    this.flames = 7;
+    this.passes = this.keys + 2 * this.flames;
+    this._rig = null;
+    this.target = new THREE.WebGLRenderTarget(320, 226, { samples: 0, depthBuffer: true, generateMipmaps: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter });
     const g = new THREE.InstancedBufferGeometry();
     this.pos = new Float32Array(MAXL * NN * 3);
     this.off = new Float32Array(MAXL * NN); // how much a point counts: what lies on its stack shades no more than the stack does
@@ -763,17 +782,31 @@ export class LeafShade {
           idx.push(a, a + 1, a + N1 + 1, a, a + N1 + 1, a + N1);
         }
     g.setIndex(idx);
-    g.setAttribute('pass', new THREE.InstancedBufferAttribute(new Float32Array(PASSES).map((_, i) => i), 1));
-    this.lights = Array.from({ length: PASSES }, () => new THREE.Vector4());
+    g.setAttribute('pass', new THREE.InstancedBufferAttribute(new Float32Array(MAX_PASSES).map((_, i) => i), 1));
+    this.lights = Array.from({ length: MAX_PASSES }, () => new THREE.Vector4());
     this.geometry = g;
     this.material = new THREE.ShaderMaterial({
-      uniforms: { half2: { value: this.half }, level: { value: 1 }, light: { value: this.lights } },
+      uniforms: {
+        half2: { value: this.half },
+        level: { value: 1 },
+        light: { value: this.lights },
+        uKeys: { value: this.keys },
+        uFlames: { value: this.flames },
+        uPasses: { value: this.passes },
+        uKeyW: { value: 1 / this.keys },
+        uFlameW: { value: 1 / this.flames },
+      },
       vertexShader: /* glsl */ `
 attribute float pass;
 attribute float off;
 uniform vec2 half2;
 uniform float level;
-uniform vec4 light[${PASSES}]; // direction (w 0) or place (w 1)
+uniform float uKeys;
+uniform float uFlames;
+uniform float uPasses;
+uniform float uKeyW;
+uniform float uFlameW;
+uniform vec4 light[${MAX_PASSES}]; // direction (w 0) or place (w 1)
 varying vec3 vC;
 varying float vO;
 varying float vT;
@@ -788,12 +821,12 @@ void main() {
     c = vec4(position.xy * H - L.xy * h, 0.0, max(0.05 * H, H - h));
   }
   // each light nearer than the one before: overlapping parts of the leaf count once for each
-  gl_Position = vec4(c.xy / half2, (1.0 - 2.0 * (pass + 1.0) / ${(PASSES + 2).toFixed(1)}) * c.w, c.w);
+  gl_Position = vec4(c.xy / half2, (1.0 - 2.0 * (pass + 1.0) / (uPasses + 2.0)) * c.w, c.w);
   // what is down in the gutter shades the slope across it, but only with the light behind it: nothing up on the pages
   float behind = step(0.0, position.x * (L.x - L.w * position.x));
   vO = off * mix(behind, 1.0, smoothstep(-0.25, 0.05, h));
   vT = fract(pass * 0.618034 + 0.31);
-  vC = (k < ${KEYS} ? vec3(5.0 / 255.0, 0.0, 0.0) : k < ${KEYS + FLAMES} ? vec3(0.0, 15.0 / 255.0, 0.0) : vec3(0.0, 0.0, 15.0 / 255.0));
+  vC = (pass < uKeys - 0.5 ? vec3(uKeyW, 0.0, 0.0) : pass < uKeys + uFlames - 0.5 ? vec3(0.0, uFlameW, 0.0) : vec3(0.0, 0.0, uFlameW));
 }`,
       fragmentShader: `varying vec3 vC;
 varying float vO;
@@ -818,8 +851,24 @@ void main() {
     this.on = true; // (drawn once, empty, before it is first used)
   }
 
+  setQuality(p) {
+    this.keys = Math.min(MAX_KEYS, p.leafKeys || 17);
+    this.flames = Math.min(MAX_FLAMES, p.leafFlames || 7);
+    this.passes = this.keys + 2 * this.flames;
+    const u = this.material.uniforms;
+    u.uKeys.value = this.keys;
+    u.uFlames.value = this.flames;
+    u.uPasses.value = this.passes;
+    u.uKeyW.value = 1 / this.keys;
+    u.uFlameW.value = 1 / this.flames;
+    const [tw, th] = p.leafShadeSize || [320, 226];
+    if (this.target.width !== tw || this.target.height !== th) this.target.setSize(tw, th);
+    if (this._rig) this.setRig(this._rig);
+  }
+
   /** Spread the shadow's lights over the rig's window and flames. */
   setRig(rig) {
+    this._rig = rig;
     const put = (o, n, list, place) => {
       for (let i = 0; i < n; i++) {
         const v = this.lights[o + i];
@@ -835,9 +884,9 @@ void main() {
         v.set(p[0] + Math.cos(t) * r, p[1] + Math.sin(t) * r, p[2] + (place ? Math.sin(t * 1.7) * r : 0), place ? 1 : 0);
       }
     };
-    put(0, KEYS, rig.key, false);
-    put(KEYS, FLAMES, rig.points.filter((l) => !l.group), true);
-    put(KEYS + FLAMES, FLAMES, rig.points.filter((l) => l.group), true);
+    put(0, this.keys, rig.key, false);
+    put(this.keys, this.flames, rig.points.filter((l) => !l.group), true);
+    put(this.keys + this.flames, this.flames, rig.points.filter((l) => l.group), true);
     let x = 0;
     let y = 0;
     let z = 0;
@@ -868,7 +917,7 @@ void main() {
     this.geometry.attributes.position.needsUpdate = true;
     this.geometry.attributes.off.needsUpdate = true;
     this.geometry.setDrawRange(0, n * NU * NV * 6);
-    this.geometry.instanceCount = PASSES;
+    this.geometry.instanceCount = this.passes;
     this.level = level;
     this.material.uniforms.level.value = level;
     const old = renderer.getRenderTarget();

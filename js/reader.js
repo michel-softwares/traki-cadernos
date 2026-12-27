@@ -13,6 +13,7 @@ import { firstInside, leavesOf, moved, onRight, pageOf, pagesAt, spreadOf } from
 import { FLAG, flagsOf, makeFlagMesh, flagMatrix, flagScreenBox, pickBox } from './markers.js';
 import { applyPaper } from './paper.js';
 import { InkLayer } from './ink.js';
+import { SpoilerLayer } from './spoilers.js';
 import { openPdf, renderQueue, readOutline } from './pdfdoc.js';
 import * as pagestore from './pagestore.js';
 import { canvasTexture, standInPage } from './textures.js';
@@ -96,6 +97,7 @@ export class Reader {
     if (this.model) return;
     const { app } = this;
     this.model = new OpenBook(openBookMaterials(app.shared.edges));
+    if (app.perf) this.model.setQuality(app.perf);
     this.leafGroup = new THREE.Group();
     this.model.group.add(this.leafGroup);
     for (let i = 0; i < 3; i++) this.pool.push(new Leaf(app.shared.paper));
@@ -196,6 +198,12 @@ export class Reader {
     this.ink = new InkLayer(this.meta.id, d.Wp / d.Hp, (page) => this.onInkChanged(page), () => app.invalidate());
     this.ink.onLost = () => app.ui.toast('No room left: your last marks could not be saved', 6000);
     this.ink.load().then(() => this.refreshAllLeafTextures());
+    this.spoilers = new SpoilerLayer(
+      this.meta.id,
+      (pages) => pages.forEach((p) => this.refreshSpoilerPage(p)),
+      () => app.ui.syncSpoilers(this.spoilers),
+    );
+    app.ui.syncSpoilers(this.spoilers);
     this.placeLightFrame();
     this.measureView();
     this.computeTexHeight();
@@ -305,6 +313,11 @@ export class Reader {
     renderQueue.lanes = 1;
     pagestore.trim();
     this.ink.dispose();
+    if (this.spoilers) {
+      this.spoilers.dispose();
+      this.spoilers = null;
+    }
+    app.ui.syncSpoilers(null);
     this.disposeMarkers();
     this.root.visible = false;
     app.shelf.hiddenEntry = null;
@@ -534,6 +547,29 @@ export class Reader {
   }
 
   /**
+   * Patch a sub-rectangle directly onto an existing page texture in VRAM (zero full-page canvas clone/re-upload).
+   */
+  patchTexRect = (tex, patchCanvas, x, y, texH) => {
+    const renderer = this.app.renderer;
+    const props = renderer.properties.get(tex);
+    const glTex = props.__webglTexture;
+    if (!glTex || props.__version !== tex.version) return false;
+    try {
+      const gl = renderer.getContext();
+      renderer.state.bindTexture(gl.TEXTURE_2D, glTex);
+      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, tex.flipY);
+      gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, tex.premultiplyAlpha);
+      gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
+      gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, gl.NONE);
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, x, tex.flipY ? texH - y - patchCanvas.height : y, gl.RGBA, gl.UNSIGNED_BYTE, patchCanvas);
+      if (tex.generateMipmaps) gl.generateMipmap(gl.TEXTURE_2D);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  /**
    * Put one rectangle of an ink layer's canvas onto its texture on the GPU (texSubImage2D), instead of sending
    * the whole page again. Returns false when the texture isn't on the GPU yet (three then uploads all of it).
    */
@@ -685,7 +721,7 @@ export class Reader {
   pickFlag(x, y) {
     if (!this.flags.length || this.phase !== 'reading' || this.fan) return null;
     if (this.hitPage(x, y)) return null;
-    const hit = pickBox(this.flagItems(), x, y, this.app.isTouch ? 10 : 4);
+    const hit = pickBox(this.flagItems(), x, y, this.app.isTouch ? 12 : 10);
     return hit ? hit.flag : null;
   }
 
@@ -980,6 +1016,13 @@ export class Reader {
   }
 
 
+  toggleAllSpoilers() {
+    if (!this.spoilers || !this.spoilers.hasAny) return;
+    const reveal = !this.spoilers.allRevealed;
+    this.spoilers.setAll(reveal);
+    this.app.ui.toast(reveal ? 'Todos os gabaritos revelados' : 'Todos os gabaritos ocultados para revisão', 1800);
+  }
+
   toggleBookmark() {
     const b = new Set(this.meta.bookmarks || []);
     if (b.has(this.s)) {
@@ -1098,6 +1141,12 @@ export class Reader {
       case 'b':
         this.toggleBookmark();
         return true;
+      case 's':
+        if (this.spoilers && this.spoilers.hasAny) {
+          this.toggleAllSpoilers();
+          return true;
+        }
+        return false;
       case 'Escape':
         if (this.tool) this.setTool(this.tool);
         else if (this.picked) this.dropPicked();

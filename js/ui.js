@@ -38,6 +38,8 @@ export class UI {
     on('rb-close', () => r().close());
     on('rb-prev', () => r().prev());
     on('rb-next', () => r().next());
+    on('rb-recipes', () => this.app.editRecipeBook(r().meta));
+    on('rb-spoilers', () => r().toggleAllSpoilers());
     on('rb-bookmark', () => r().toggleBookmark());
     on('rb-back', () => r().returnToFinger());
     on('rb-undo', () => r().undo());
@@ -167,6 +169,8 @@ export class UI {
     const name = m ? m.title : this.reading ? '' : this.shelfName;
     $('bar-name').textContent = name || '';
     $('bar-name').hidden = !name;
+    const rbRec = $('rb-recipes');
+    if (rbRec) rbRec.hidden = !(m && m.recipeBook);
     this.syncFinder();
     nameIt($('now-btn'), this.reading ? 'Contents and notes' : 'All books');
     nameIt($('find-btn'), this.reading ? 'Search in this book' : 'Search your books');
@@ -270,6 +274,17 @@ export class UI {
     $('rb-mag').setAttribute('aria-pressed', String(on));
   }
 
+  syncSpoilers(spoilers) {
+    const b = $('rb-spoilers');
+    if (!b) return;
+    const show = !!(spoilers && spoilers.hasAny);
+    b.hidden = !show;
+    if (!show) return;
+    const all = spoilers.allRevealed;
+    setIcon(b, all ? 'eye' : 'eyeOff', all ? 'Ocultar todos os gabaritos (S)' : 'Revelar todos os gabaritos (S)');
+    b.setAttribute('aria-pressed', String(all));
+  }
+
   toggleGoto(force) {
     if (!this.pop('goto', force)) return;
     this.syncGoto();
@@ -310,13 +325,16 @@ export class UI {
     this.flagTipGo = null;
   }
 
-  /** Beside the flag: to its right, or its left near the screen's edge. */
+  /** Above the flag (centred on it), so neighbouring tabs are never covered. */
   placeFlagTip(box) {
     const t = $('flag-tip');
     if (t.hidden) return;
     const w = t.offsetWidth;
-    const x = box.r + 10 + w < window.innerWidth - 8 ? box.r + 10 : box.l - 10 - w;
-    t.style.transform = `translate(${Math.round(x)}px, ${Math.round(clamp(box.t - 4, 8, window.innerHeight - 60))}px)`;
+    const h = t.offsetHeight || 44;
+    const cx = (box.l + box.r) / 2;
+    const x = clamp(cx - w / 2, 10, Math.max(10, window.innerWidth - w - 10));
+    const y = box.t - h - 10 >= 8 ? box.t - h - 10 : Math.min(window.innerHeight - h - 8, box.b + 10);
+    t.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)`;
     t.classList.add('on');
   }
 

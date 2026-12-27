@@ -15,11 +15,60 @@ import { roomLight, ROOM_LIGHT_GLSL, OPEN } from './roomlight.js';
 
 export const BINDINGS = {
   // tile, height: as bindings.py printed them (cm); relief, how much of its slope shows; tone, of its own colour;
-  // rough; gloss, of what it mirrors; fuzz, the soft light on its fibres seen from the side; wear, along the edges
-  cloth: { label: 'Cloth', tile: 5.4, height: 0.01942, relief: 0.8, tone: 1.5, rough: 0.72, gloss: 0.55, fuzz: 0.3, wear: 0.3 },
-  leather: { label: 'Leather', tile: 6, height: 0.01647, relief: 1.05, tone: 1.05, rough: 0.37, gloss: 1, fuzz: 0, wear: 0.4 },
+  // rough; gloss, of what it mirrors; fuzz, the soft light on its fibres seen from the side; wear, along the edges;
+  // tex: which binding heightmap to use ('cloth' | 'leather' | null for perfectly smooth printed covers);
+  // paper: suggested internal paper preset when switching to this format;
+  // geom: physical 3D dimensions (hardcover boards vs thin magazine/comic/manga vs binder recipe book).
+  cloth: {
+    label: 'Tecido',
+    tex: 'cloth',
+    tile: 5.4, height: 0.01942, relief: 0.8, tone: 1.5, rough: 0.72, gloss: 0.55, fuzz: 0.3, wear: 0.3,
+    geom: { ov: 0.36, bt: 0.2, jb: 0.3, groove: 0.12, minTp: 0.7, baseTp: 0.55, roundK: 0.11, headband: true },
+  },
+  leather: {
+    label: 'Couro',
+    tex: 'leather',
+    tile: 6, height: 0.01647, relief: 1.05, tone: 1.05, rough: 0.37, gloss: 1, fuzz: 0, wear: 0.4,
+    geom: { ov: 0.36, bt: 0.2, jb: 0.3, groove: 0.12, minTp: 0.7, baseTp: 0.55, roundK: 0.11, headband: true },
+  },
+  paperback: {
+    label: 'Brochura',
+    tex: null,
+    tile: 6, height: 0, relief: 0, tone: 0, rough: 0.56, gloss: 0.42, fuzz: 0, wear: 0.12,
+    paper: 'bright',
+    geom: { ov: 0.02, bt: 0.04, jb: 0.05, groove: 0, minTp: 0.3, baseTp: 0.18, roundK: 0.025, headband: false },
+  },
+  magazine: {
+    label: 'Revistinha',
+    tex: null,
+    tile: 6, height: 0, relief: 0, tone: 0, rough: 0.28, gloss: 0.92, fuzz: 0, wear: 0.06,
+    paper: 'coated',
+    geom: { ov: 0.01, bt: 0.03, jb: 0.03, groove: 0, minTp: 0.16, baseTp: 0.08, roundK: 0.015, headband: false },
+  },
+  comic: {
+    label: 'Gibi / HQ',
+    tex: null,
+    tile: 6, height: 0, relief: 0, tone: 0, rough: 0.22, gloss: 1.0, fuzz: 0, wear: 0.08,
+    paper: 'coated',
+    geom: { ov: 0.01, bt: 0.025, jb: 0.03, groove: 0, minTp: 0.12, baseTp: 0.05, roundK: 0.01, headband: false },
+  },
+  manga: {
+    label: 'Mangá',
+    tex: null,
+    tile: 6, height: 0, relief: 0, tone: 0, rough: 0.44, gloss: 0.62, fuzz: 0, wear: 0.1,
+    paper: 'bright',
+    geom: { ov: 0.02, bt: 0.038, jb: 0.04, groove: 0, minTp: 0.34, baseTp: 0.18, roundK: 0.025, headband: false, heightScale: 0.86 },
+  },
+  recipe: {
+    label: 'Receitas',
+    tex: 'leather',
+    tile: 6, height: 0.01647, relief: 0.42, tone: 0.45, rough: 0.44, gloss: 0.78, fuzz: 0, wear: 0.22,
+    paper: 'coated',
+    geom: { ov: 0.24, bt: 0.14, jb: 0.2, groove: 0.04, minTp: 0.65, baseTp: 0.48, roundK: 0.04, headband: false, rings: true },
+  },
 };
 export const bindingKind = (look) => (look && BINDINGS[look.material] ? look.material : 'cloth');
+export const bindingSpec = (look) => BINDINGS[bindingKind(look)];
 
 /** What new books are bound in (the last "use for all books" choice). */
 export function defaultBinding() {
@@ -49,17 +98,22 @@ const one = (rgba, srgb = false) => {
 const LEVEL = one([128, 128, 128, 128]);
 const BLANK = one([255, 255, 255, 0], true);
 const maps = {};
-for (const [k, B] of Object.entries(BINDINGS)) maps[k] = { map: { value: LEVEL }, tile: B.tile };
+const texMaps = {};
+for (const [k, B] of Object.entries(BINDINGS)) {
+  if (B.tex) texMaps[B.tex] ||= { value: LEVEL };
+  maps[k] = { map: B.tex ? texMaps[B.tex] : { value: LEVEL }, tile: B.tile };
+}
 /** A binding's surface: { map: { value: slope (rg), tone (b), height (a) }, tile (cm) }; the map arrives later. */
 export const bindingMaps = (look) => maps[bindingKind(look)];
 
-/** Load the surfaces and work out their slopes; `ready` when each is there. */
+/** Load the textured binding surfaces (cloth & leather) and work out their slopes; smooth formats stay flat LEVEL. */
 export async function loadBindings(renderer, ready) {
   const cam = new THREE.Camera();
   const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2));
   quad.frustumCulled = false;
   await Promise.all(
-    Object.entries(BINDINGS).map(async ([k, B]) => {
+    Object.keys(texMaps).map(async (k) => {
+      const B = BINDINGS[k];
       const src = await new THREE.TextureLoader().loadAsync(`assets/bindings/${k}.webp`).catch(() => null);
       if (!src) return; // (they stay smooth)
       src.minFilter = src.magFilter = THREE.NearestFilter;
@@ -87,7 +141,7 @@ void main() {
       renderer.setRenderTarget(was);
       quad.material.dispose();
       src.dispose();
-      maps[k].map.value = to.texture;
+      texMaps[k].value = to.texture;
       if (ready) ready();
     }),
   );
@@ -357,17 +411,18 @@ export function makeSkin({ binding = null, color = 0xffffff, map = null, stamped
   return m;
 }
 
-/** Put a material into cloth or leather. */
+/** Put a material into any registered binding format (cloth, leather, paperback, magazine, comic, manga, recipe). */
 export function setBindingKind(m, kind) {
+  if (!BINDINGS[kind]) kind = 'cloth';
   if (m.userData.kind === kind) return;
   m.userData.kind = kind;
   const B = BINDINGS[kind];
   const u = m.uniforms;
-  u.skin = maps[kind].map; // (shared: it fills in when the picture has arrived)
+  u.skin = maps[kind].map; // (shared: it fills in when the picture has arrived, or stays smooth LEVEL)
   u.tile.value = B.tile;
   u.feel.value.set(B.relief, B.tone, B.rough, B.gloss);
   u.more.value.set(B.fuzz, m.userData.wear ? B.wear : 0, 0);
-  if (u.leather) u.leather.value = kind === 'leather' ? 1 : 0;
+  if (u.leather) u.leather.value = B.tex === 'leather' ? 1 : 0;
 }
 
 /** Set (or clear) the artwork of a material. */

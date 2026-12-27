@@ -8,8 +8,10 @@ import { Palette, WALLS } from './palette.js';
 import { Stage } from './stage.js';
 import { LampShow } from './lampshow.js';
 import { Titles } from './titles.js';
-import { edgesPicture } from './bookmats.js';
-import { loadBindings, setDefaultBinding } from './binding.js';
+import { edgesPicture, lightUniforms } from './bookmats.js';
+import { PROFILES, loadQuality, saveQuality, PerfHud } from './perf.js';
+import { openRecipeStudio } from './recipes.js';
+import { BINDINGS, loadBindings, setDefaultBinding } from './binding.js';
 import { restyleBookMaterials } from './book3d.js';
 import { UI } from './ui.js';
 import { Loupe } from './loupe.js';
@@ -103,6 +105,12 @@ class App {
     this.strongThrough = loadStrongThrough(); // the other side's print shows more than it would (another)
     this.handledCache = new WeakMap();
     this.theme = WALLS.some((w) => w.key === pref('theme', 'light')) ? pref('theme', 'light') : 'light';
+    this.quality = loadQuality();
+    this.perf = PROFILES[this.quality];
+    this.hud = new PerfHud();
+    this.hud.setProfile(this.perf);
+    this.lightRate = this.perf.lightFps;
+    this.wasBookMoving = false;
     this.dirty = 3;
     this.lastT = performance.now() / 1000;
     this.pending = null;
@@ -177,7 +185,9 @@ class App {
 
     this.palette = new Palette();
     this.stage = new Stage(this); // what the books stand on
+    this.stage.setQuality(this.perf);
     scene.add(this.stage.mesh);
+    lightUniforms.uPageQ.value = this.perf.pageQ;
     this.lamps = new LampShow(this); // the candle and the lamps
     scene.add(this.lamps.group);
     this.titles = new Titles(this); // the titles, in a row behind the books
@@ -198,14 +208,61 @@ class App {
     return this.h || window.innerHeight;
   }
 
+  /** Create a brand-new Night-Kitchen inspired Recipe Book directly inside Folio. */
+  newRecipeBook() {
+    openRecipeStudio(null, async (meta) => {
+      await this.loadLibrary(meta.id, { animate: true });
+      this.ui.toast(`Livrinho "${meta.title}" criado!`, 3200);
+      this.openBookById(meta.id);
+    });
+  }
+
+  /** Edit an existing Recipe Book, regenerating its Ultra HD PDF and 3D index tabs in place. */
+  editRecipeBook(meta) {
+    if (!meta || !meta.recipeBook) return;
+    const wasOpen = this.reader.isOpen && this.reader.meta && this.reader.meta.id === meta.id;
+    openRecipeStudio(meta, async (updated) => {
+      if (wasOpen) {
+        this.pending = { reopenRecipe: updated.id, title: updated.title };
+        this.reader.close();
+        return;
+      }
+      const old = this.shelf.all.get(updated.id);
+      if (old) {
+        this.shelf.disposeEntry(old);
+        this.shelf.all.delete(updated.id);
+      }
+      await this.loadLibrary(updated.id, { animate: false });
+      this.ui.toast(`Livrinho "${updated.title}" atualizado!`, 2800);
+    });
+  }
+
+  setQuality(key) {
+    if (!PROFILES[key]) return;
+    this.quality = key;
+    this.perf = PROFILES[key];
+    saveQuality(key);
+    this.lightRate = this.perf.lightFps;
+    lightUniforms.uPageQ.value = this.perf.pageQ;
+    if (this.stage) this.stage.setQuality(this.perf);
+    if (this.reader && this.reader.model) this.reader.model.setQuality(this.perf);
+    if (this.reader && this.reader.isOpen) this.reader.evictPages();
+    this.hud.setProfile(this.perf);
+    this.invalidate();
+  }
+
+  setHud(on) {
+    this.hud.setEnabled(on);
+    this.hud.setProfile(this.perf);
+  }
+
   resize() {
     const w = window.innerWidth;
     const h = window.innerHeight;
     this.w = w;
     this.h = h;
-    this.lightRate = 30; // how often a second moving light is drawn; frame() lowers it where the device can't keep up
-    this.strain = 0;
-    const ratio = Math.min(window.devicePixelRatio || 1, 2); // (another screen, or the browser's own zoom, changes it)
+    this.lightRate = this.perf.lightFps;
+    const ratio = Math.min(window.devicePixelRatio || 1, 2); // full native sharpness in every profile!
     if (this.renderer.getPixelRatio() !== ratio) this.renderer.setPixelRatio(ratio);
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
@@ -402,16 +459,32 @@ class App {
    */
   flagTap(hit, where) {
     const pk = this.peek;
-    if (pk && pk.where === where && pk.flag.key === hit.flag.key && pk.entry === hit.entry) {
+    if (pk && !pk.hover && pk.where === where && pk.flag.key === hit.flag.key && pk.entry === hit.entry) {
       this.goToFlag();
       return;
     }
     this.clearPeek();
-    this.peek = { ...hit, where };
+    this.peek = { ...hit, where, hover: false };
     if (where === 'shelf') this.shelf.liftFlag(hit.entry, hit.flag.key);
     this.ui.showFlagTip(hit.flag, () => this.goToFlag());
     clearTimeout(this.peekT);
     this.peekT = setTimeout(() => this.clearPeek(), this.peekMs || 6000);
+    this.invalidate();
+  }
+
+  /** Hovering a 3D tab softly raises it and shows its label above without blocking neighbours. */
+  flagHover(hit, where) {
+    const pk = this.peek;
+    if (!hit) {
+      if (pk && pk.hover && pk.where === where) this.clearPeek();
+      return;
+    }
+    if (pk && pk.where === where && pk.flag.key === hit.flag.key && pk.entry === hit.entry) return;
+    if (pk && !pk.hover) return; // keep an explicitly tapped tab until dismissed or clicked again
+    this.clearPeek();
+    this.peek = { ...hit, where, hover: true };
+    if (where === 'shelf') this.shelf.liftFlag(hit.entry, hit.flag.key);
+    this.ui.showFlagTip(hit.flag, () => this.goToFlag());
     this.invalidate();
   }
 
@@ -779,6 +852,19 @@ class App {
     if (this.magnifier.enabled) this.toggleMagnifier();
     if (this.theme === 'color') this.setTheme(this.shelf.entries[this.shelf.selected]?.look);
     if (await this.lay(entry.meta)) await store.putBook(entry.meta).catch(() => {});
+    if (this.pending && this.pending.reopenRecipe) {
+      const { reopenRecipe: id, title } = this.pending;
+      this.pending = null;
+      const old = this.shelf.all.get(id);
+      if (old) {
+        this.shelf.disposeEntry(old);
+        this.shelf.all.delete(id);
+      }
+      await this.loadLibrary(id, { animate: false });
+      this.ui.toast(`Livrinho "${title}" atualizado!`, 2800);
+      this.openBookById(id);
+      return;
+    }
     if (this.pending && this.pending.remove) {
       const meta = this.pending.remove;
       this.pending = null;
@@ -813,6 +899,7 @@ class App {
   }
 
   setLook(meta, patch) {
+    const prevMat = (meta.look && meta.look.material) || 'cloth';
     const look = { ...meta.look, ...patch };
     if (patch.cloth) {
       const dark = luminance(look.cloth) < 0.3;
@@ -828,6 +915,20 @@ class App {
       meta.coverV = COVER_V;
       this.recover(meta);
     }
+    // Switching to a smooth format (Revistinha, Gibi, Mangá, Brochura, Receitas) automatically pairs clean smooth paper if none custom was set
+    const nextMat = look.material || 'cloth';
+    if (patch.material && nextMat !== prevMat) {
+      const spec = BINDINGS[nextMat];
+      if (spec && spec.paper && (!meta.paper || meta.paper.type === 'wove')) {
+        meta.paper = { type: spec.paper };
+        if (this.reader.isOpen && this.reader.meta === meta) this.reader.applyPaper(false);
+      }
+      store.putBook(meta).catch(() => {});
+      this.arrange(meta.id);
+      if (this.reader.isOpen && this.reader.meta === meta) this.reader.applyPaper(false);
+      if (this.theme === 'color') this.setTheme(look);
+      return;
+    }
     this.updateMeta(meta, { retexture: true });
     if (this.theme === 'color') this.setTheme(look);
   }
@@ -839,20 +940,17 @@ class App {
     this.backfillPaperTone(); // (what isn't known about it yet)
   }
 
-  /** Bind every book in cloth or leather, and new books too. */
+  /** Bind every book in the chosen format, and new books too. */
   async setMaterialAll(kind) {
     setDefaultBinding(kind);
+    const spec = BINDINGS[kind];
     for (const meta of this.metas) {
       if ((meta.look.material || 'cloth') === kind) continue;
       meta.look = { ...meta.look, material: kind };
-      const e = this.shelf.entries.find((x) => x.meta.id === meta.id);
-      if (e) {
-        e.meta = meta;
-        e.look = meta.look;
-        if (e.mats) restyleBookMaterials(e.mats, meta.look);
-      }
+      if (spec && spec.paper && (!meta.paper || meta.paper.type === 'wove')) meta.paper = { type: spec.paper };
       await store.putBook(meta);
     }
+    this.arrange(this.currentMeta() && this.currentMeta().id);
     this.invalidate();
   }
 
@@ -1187,6 +1285,24 @@ class App {
     });
 
     c.addEventListener('pointerdown', (e) => this.onPointerDown(e));
+    c.addEventListener('dblclick', (e) => {
+      if (this.reader.isOpen) {
+        const fl = this.reader.pickFlag(e.clientX, e.clientY);
+        if (fl) {
+          this.clearPeek();
+          this.reader.jumpTo(fl.spread);
+          e.preventDefault();
+        }
+        return;
+      }
+      const fh = this.shelf.pickFlag(e.clientX, e.clientY);
+      if (fh) {
+        this.clearPeek();
+        this.ui.closePanel();
+        this.reader.open(fh.entry, { at: fh.flag.page });
+        e.preventDefault();
+      }
+    });
     window.addEventListener('pointermove', (e) => this.onPointerMove(e));
     window.addEventListener('pointerup', (e) => this.onPointerUp(e));
     window.addEventListener('pointercancel', (e) => this.onPointerUp(e));
@@ -1431,7 +1547,9 @@ class App {
   }
 
   shelfHover(x, y) {
-    const hit = this.shelf.pickFlag(x, y) || this.shelf.pick(this.ndc(x, y));
+    const fh = this.shelf.pickFlag(x, y);
+    this.flagHover(fh, 'shelf');
+    const hit = fh || this.shelf.pick(this.ndc(x, y));
     this.canvas.style.cursor = hit ? 'pointer' : 'default';
   }
 
@@ -1456,6 +1574,11 @@ class App {
     const tag = (e.target && e.target.tagName) || '';
     if (tag === 'INPUT' || tag === 'TEXTAREA') return;
     if (this.reader.isOpen && !READING_KEYS.has(e.key)) this.ui.pokeChrome();
+    if (e.key === 'F9') {
+      this.setHud(!this.hud.enabled);
+      e.preventDefault();
+      return;
+    }
     if (e.key === 'Escape') {
       if (this.ui.escape()) return;
       if (this.peek) return this.clearPeek();
@@ -1545,13 +1668,11 @@ class App {
   frame(tms) {
     requestAnimationFrame((t) => this.frame(t));
     if (document.hidden) return;
+    const frameStart = performance.now();
     const t = tms / 1000;
     const gap = t - this.lastT;
     const dt = Math.min(0.05, Math.max(0, gap)) * this.timeScale;
     this.lastT = t;
-    if (this.lightOnly && gap < 1) this.strain += ((gap > 0.025 ? 1 : 0) - this.strain) * 0.08;
-    this.lightOnly = false;
-    if (this.strain > 0.5) this.lightRate = 15; // (this device can't draw them faster without working hard all the time)
     this.clock += dt;
 
     let busy = false;
@@ -1590,12 +1711,22 @@ class App {
       this.stage.stale = true;
       busy = true;
     }
+    // Dynamic motion flag: while flipping/panning, Leve/Fluido skip redundant shader taps; the instant the page settles, draw 100% Ultra HD 4x RGSS!
+    const bookMoving =
+      this.reader.isOpen &&
+      (this.reader.flights.length > 0 ||
+        !!this.reader.fan ||
+        this.reader.phase !== 'reading' ||
+        Math.abs(this.reader.zoom - this.reader.zoomTarget) > 0.002 ||
+        this.reader.pan.distanceToSquared(this.reader.panTarget) > 1e-4);
+    lightUniforms.uMoving.value = bookMoving ? 1 : 0;
+    if (this.wasBookMoving && !bookMoving) this.dirty = Math.max(this.dirty, 2);
+    this.wasBookMoving = bookMoving;
+
     if (busy) this.dirty = Math.max(this.dirty, 2);
-    // a light alone needs only the frames it asks for (flames, leaves and rain 30 a second, or 15 where that is
-    // hard work, a lamp none): kinder to the battery during a long sitting
-    if (lightFps && !busy && this.dirty === 0 && t - (this.lastRenderT || 0) >= 1 / (lightFps + 1)) {
+    // Uncapped native refresh rate (120/144/240 Hz) for Fluido/Ultra lights; 60 Hz for Leve; 0% GPU when truly idle
+    if (lightFps && !busy && this.dirty === 0 && (lightFps >= 120 || t - (this.lastRenderT || 0) >= 1 / (lightFps + 1))) {
       this.dirty = 1;
-      this.lightOnly = true;
     }
     if (this.dirty > 0) {
       this.lastRenderT = t;
@@ -1610,6 +1741,10 @@ class App {
       this.renderer.render(this.scene, cam);
       this.renderer.setClearColor(0x000000, 0);
       if (this.magnifier.enabled && this.reader.isOpen) this.magnifier.render(this.renderer, this.scene, cam, this.stage.uniforms.under.value, this.reader.model.group.position.z);
+      const now = performance.now();
+      this.hud.record(now - frameStart, now);
+    } else {
+      this.hud.tickIdle(frameStart);
     }
   }
 }

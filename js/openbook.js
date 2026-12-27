@@ -12,6 +12,7 @@ import { knocked } from './years.js';
 import * as THREE from 'three';
 import { BlockShape, NARC, NLAY, STATIONS } from './block.js';
 import { SpineMesh, boardGeometry } from './book3d.js';
+import { makeSkin } from './binding.js';
 import { Bulk, LightField, cone, daylight, lightPoints } from './lightfield.js';
 import { LeafLight, LeafShade, Rest } from './airleaf.js';
 import { lightUniforms } from './bookmats.js';
@@ -211,6 +212,21 @@ export class OpenBook {
     this.outside = new THREE.Group();
     this.outside.visible = false;
     this.group.add(this.outside);
+    // 3D metallic binder rings for Recipe Books (Night Kitchen style), shown only when d.rings === true
+    this.rings = new THREE.Group();
+    this.rings.visible = false;
+    const metalMat = makeSkin({ color: 0xd8d5ce, rough: 0.24, gloss: 1.0, metal: 0.92, byThePage: true });
+    const plateMat = makeSkin({ color: 0x9e9b94, rough: 0.34, gloss: 0.85, metal: 0.85, byThePage: true });
+    this.ringPlate = new THREE.Mesh(new THREE.BoxGeometry(0.46, 1, 0.08), plateMat);
+    this.rings.add(this.ringPlate);
+    const ringGeo = new THREE.TorusGeometry(0.68, 0.095, 14, 32);
+    this.ringMeshes = [-1, 0, 1].map(() => {
+      const m = new THREE.Mesh(ringGeo, metalMat);
+      m.rotation.x = Math.PI / 2;
+      this.rings.add(m);
+      return m;
+    });
+    this.group.add(this.rings);
   }
 
   /** The outside, seen while it swings open or shut: the shelf book's boards and spine. */
@@ -276,6 +292,20 @@ export class OpenBook {
       this.level = Math.max(this.tops[0].h, this.tops[1].h);
     }
     this.spine.mesh.visible = this.hollow.mesh.visible = open >= 1;
+    this.bands.mesh.visible = open >= 1 && this.d.headband !== false;
+    if (this.rings) {
+      const showRings = !!this.d.rings && open >= 0.88;
+      this.rings.visible = showRings;
+      if (showRings) {
+        const zBase = Math.max(0.18, (this.level || this.d.tp * 0.5) * 0.45);
+        this.ringPlate.scale.set(1, this.d.Hp * 0.86, 1);
+        this.ringPlate.position.set(0, 0, zBase * 0.45);
+        const span = this.d.Hp * 0.33;
+        this.ringMeshes.forEach((m, i) => {
+          m.position.set(0, (i - 1) * span, zBase + 0.16);
+        });
+      }
+    }
     this.table.mesh.visible = open > 0.6;
     const { strength, swing } = this.mats.table.uniforms;
     strength.value = smoothstep(0.6, 1, open);
@@ -398,6 +428,11 @@ export class OpenBook {
   lightPages(shape = this.shape) {
     this.field.setShape(shape);
     this.field.bake(this.rig);
+  }
+
+  setQuality(p) {
+    this.pockets.setQuality(p);
+    this.shade.setQuality(p);
   }
 
   /** The light and shadow of the leaves in the air (`sheets`, from the right-hand side to the left). */

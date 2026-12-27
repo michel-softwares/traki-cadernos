@@ -5,6 +5,7 @@ import { sectionsOf } from './arrange.js';
 import { fromOf, pageOf, readTo } from './leaves.js';
 import { BINDINGS, bindingKind, defaultBinding, setDefaultBinding } from './binding.js';
 import { GSM_RANGE, PAPER_ORDER, PAPER_TYPES, fullSettings } from './paper.js';
+import { PROFILES, PROFILE_ORDER } from './perf.js';
 import { SPINES } from './stamping.js';
 import * as store from './store.js';
 import { CLOTHS, CLOTH_NAMES } from './textures.js';
@@ -242,6 +243,11 @@ export class PanelUI {
       'Settings',
       `<div class="seg" role="tablist"><button type="button" role="tab" data-tab="app" aria-label="Settings">${ICON.settings}</button><button type="button" role="tab" data-tab="help" aria-label="How to">${ICON.help}</button></div>
        <div data-pane="app">
+         <section><h3>Desempenho</h3>
+           <div class="seg perf-seg" id="st-perf" role="radiogroup" aria-label="Perfil de desempenho">${PROFILE_ORDER.map((k) => `<button type="button" role="radio" data-perf="${k}" aria-checked="${app.quality === k}">${PROFILES[k].label}</button>`).join('')}</div>
+           <p class="quiet" id="st-perf-desc" style="margin-top:8px">${esc(app.perf.desc)}</p>
+           <div class="line" style="margin-top:8px"><span>Medidor de FPS (F9)</span><button type="button" class="switch" id="st-hud" role="switch" aria-checked="${app.hud.enabled}" aria-label="Mostrar medidor de FPS e tempo de quadro"></button></div>
+         </section>
          <section><h3>Paper</h3><div id="pe-lib"></div></section>
          <section><div class="line"><span>Wears as you read</span><button type="button" class="switch" id="st-wear" role="switch" aria-checked="${app.livingWear}" aria-label="Books wear as you read them"></button></div>
          <div class="line"><span>Strong shine-through</span><button type="button" class="switch" id="st-through" role="switch" aria-checked="${app.strongThrough}" aria-label="The other side’s print shows through more strongly"></button></div></section>
@@ -251,6 +257,20 @@ export class PanelUI {
        <div data-pane="help">${HOW}</div>`,
     );
     this.tabs(body, tab);
+    const perfBox = body.querySelector('#st-perf');
+    const perfDesc = body.querySelector('#st-perf-desc');
+    perfBox.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-perf]');
+      if (!b) return;
+      app.setQuality(b.dataset.perf);
+      choose(perfBox, 'perf', app.quality);
+      perfDesc.textContent = app.perf.desc;
+    });
+    const hudSw = body.querySelector('#st-hud');
+    hudSw.addEventListener('click', () => {
+      app.setHud(!app.hud.enabled);
+      hudSw.setAttribute('aria-checked', String(app.hud.enabled));
+    });
     this.mountPaperEditor(body.querySelector('#pe-lib'), app.libraryPaper, (st, final) => app.setLibraryPaper(st, { final }));
     const wear = body.querySelector('#st-wear');
     wear.addEventListener('click', () => {
@@ -296,7 +316,10 @@ export class PanelUI {
 
   kinds(now, cloth) {
     return Object.entries(BINDINGS)
-      .map(([k, b]) => `<button type="button" role="radio" class="pic cloth" data-material="${k}" data-kind="${k}" style="--c:${cloth}" aria-checked="${k === now}" aria-label="${b.label}" title="${b.label}"></button>`)
+      .map(
+        ([k, b]) =>
+          `<button type="button" role="radio" class="kind-chip" data-material="${k}" aria-checked="${k === now}" aria-label="${b.label}" title="${b.label}"><span class="pic cloth" data-kind="${k}" style="--c:${cloth}"></span><small>${b.label}</small></button>`,
+      )
       .join('');
   }
 
@@ -363,7 +386,7 @@ export class PanelUI {
       'details',
       '',
       `<div class="this-book"><div id="d-cover"></div><div><h1>${esc(meta.title)}</h1>${meta.author ? `<p>${esc(meta.author)}</p>` : ''}</div></div>
-       <div class="goon">${reading ? '' : `<button type="button" class="btn main" data-act="open" aria-label="${go}" title="${go}">${ICON.open}${spread ? nums.name(page) : ''}</button>`}<div class="meter"><i style="width:${read({ ...meta, spread })}%"></i></div><span class="quiet">${reading ? `${nums.name(page)} / ` : ''}${reading ? nums.name(meta.pages) : meta.pages}</span></div>
+       <div class="goon">${reading ? '' : `<button type="button" class="btn main" data-act="open" aria-label="${go}" title="${go}">${ICON.open}${spread ? nums.name(page) : ''}</button>`}${meta.recipeBook ? `<button type="button" class="btn" data-act="edit-recipes">${ICON.recipe} Editar Receitas</button>` : ''}<div class="meter"><i style="width:${read({ ...meta, spread })}%"></i></div><span class="quiet">${reading ? `${nums.name(page)} / ` : ''}${reading ? nums.name(meta.pages) : meta.pages}</span></div>
        <div class="seg" role="tablist" style="margin-top:22px"${reading ? ' hidden' : ''}><button type="button" role="tab" data-tab="reading" aria-label="Contents and marks" title="Contents and marks">${ICON.index}</button><button type="button" role="tab" data-tab="book" aria-label="The book itself" title="The book itself">${ICON.book}</button></div>
        <div data-pane="reading">
          <section id="d-flags"${flags.length ? '' : ' hidden'}><div class="chips">${flags.map((f) => `<button type="button" class="strip" data-page="${f.page}" aria-label="Bookmark, page ${esc(f.label)}">${esc(f.name || f.label)}</button>`).join('')}</div></section>
@@ -407,6 +430,12 @@ export class PanelUI {
       q('[data-act="open"]').addEventListener('click', () => {
         this.closePanel();
         app.openBookById(meta.id);
+      });
+    const editRec = q('[data-act="edit-recipes"]');
+    if (editRec)
+      editRec.addEventListener('click', () => {
+        this.closePanel();
+        app.editRecipeBook(meta);
       });
     body.addEventListener('click', this.goPage ??= (e) => {
       const b = e.target.closest('[data-page]');
@@ -518,6 +547,9 @@ export class PanelUI {
       change({ material: b.dataset.material });
       choose(q('.kinds'), 'material', b.dataset.material);
       q('.cloths').querySelectorAll('.pic').forEach((x) => (x.dataset.kind = b.dataset.material));
+      // Reflect auto-selected smooth paper (e.g. Coated for Revistinha/Gibi) right away in the Paper editor
+      this.mountPaperEditor(q('#pe-book'), meta.paper || app.libraryPaper, own);
+      back.hidden = !meta.paper;
     });
     q('[data-act="material-all"]').addEventListener('click', () => app.setMaterialAll(bindingKind(meta.look)));
 

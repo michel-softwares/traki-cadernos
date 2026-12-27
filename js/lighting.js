@@ -254,14 +254,14 @@ export class Lighting {
     else if (this.at !== goal) this.at = clamp(this.at + (goal ? dt : -dt) / 1.1, 0, 1);
     let fps = 0;
     for (const s of lit) if (s.update(dt)) fps = Math.max(fps, s.fps);
-    if (this.at !== goal) fps = 30;
+    if (this.at !== goal) fps = Math.max(fps, app.lightRate);
     // the pages turn dark as the book opens, and back as it closes
     const dusk = this.store.dark ? smoothstep(0.35, 0.9, this.at) : 0;
     const D = lightUniforms.dusk;
     if (Math.abs(D.value - dusk) > 0.002) {
       D.value += (dusk - D.value) * Math.min(1, dt * 9);
       if (Math.abs(D.value - dusk) <= 0.002) D.value = dusk;
-      fps = 60;
+      fps = Math.max(fps, app.lightRate);
     }
     const on = this.active;
     if (on.length || this.lastOn || this.dayMoved) {

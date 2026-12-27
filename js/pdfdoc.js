@@ -202,6 +202,70 @@ export async function renderPageToCanvas(doc, pageNum, boxW, boxH, { background 
 }
 
 /**
+ * Read PDF 2.0 interactive annotations from page `pageNum`:
+ *   - `traki://spoiler/<id>?label=...&tag=...&hint=...` → click-to-reveal spoiler boxes (merged by id);
+ *   - `http(s)://...` → clickable links on the 3D page (e.g. Track Questões notebooks).
+ * Coordinates are returned normalized to the book's page box `(u0, v0, u1, v1)` matching renderPageToCanvas.
+ */
+export async function readPageInteractions(doc, pageNum, boxAspect) {
+  try {
+    const page = await doc.getPage(pageNum);
+    const annots = await page.getAnnotations({ intent: 'display' });
+    if (!annots || !annots.length) return { spoilers: [], links: [] };
+    const vp1 = page.getViewport({ scale: 1 });
+    const boxH = 1000;
+    const boxW = boxH * boxAspect;
+    const scale = Math.min(boxW / vp1.width, boxH / vp1.height);
+    const vp = page.getViewport({ scale });
+    const ox = (boxW - vp.width) / 2;
+    const oy = (boxH - vp.height) / 2;
+
+    const spoilerMap = new Map();
+    const links = [];
+
+    for (const a of annots) {
+      if (a.subtype !== 'Link' || !a.rect) continue;
+      const rawUrl = a.url || a.unsafeUrl || '';
+      if (!rawUrl) continue;
+      const [vx1, vy1, vx2, vy2] = vp.convertToViewportRectangle(a.rect);
+      const u0 = Math.max(0, Math.min(1, (Math.min(vx1, vx2) + ox) / boxW));
+      const u1 = Math.max(0, Math.min(1, (Math.max(vx1, vx2) + ox) / boxW));
+      const v0 = Math.max(0, Math.min(1, (Math.min(vy1, vy2) + oy) / boxH));
+      const v1 = Math.max(0, Math.min(1, (Math.max(vy1, vy2) + oy) / boxH));
+      if (u1 - u0 < 0.005 || v1 - v0 < 0.005) continue;
+
+      if (/^traki:\/\/spoiler\//i.test(rawUrl)) {
+        let id = rawUrl;
+        let label = '';
+        let tag = '';
+        let hint = '';
+        try {
+          const parsed = new URL(rawUrl);
+          id = decodeURIComponent(parsed.pathname.replace(/^\/+/, '')) || rawUrl;
+          label = parsed.searchParams.get('label') || '';
+          tag = parsed.searchParams.get('tag') || '';
+          hint = parsed.searchParams.get('hint') || '';
+        } catch {}
+        const cur = spoilerMap.get(id);
+        if (cur) {
+          cur.u0 = Math.min(cur.u0, u0);
+          cur.v0 = Math.min(cur.v0, v0);
+          cur.u1 = Math.max(cur.u1, u1);
+          cur.v1 = Math.max(cur.v1, v1);
+        } else {
+          spoilerMap.set(id, { id, label, tag, hint, u0, v0, u1, v1 });
+        }
+      } else if (/^https?:\/\//i.test(rawUrl)) {
+        links.push({ url: rawUrl, u0, v0, u1, v1 });
+      }
+    }
+    return { spoilers: [...spoilerMap.values()], links };
+  } catch {
+    return { spoilers: [], links: [] };
+  }
+}
+
+/**
  * A page of another shape than the book's leaves a strip free on two sides: its own paper goes on there, as it is along its
  * edge (a scan's yellowed margin, a slide's ground), so that no white bar shows.
  */

@@ -59,6 +59,9 @@ export const ICON = {
   lampRight: svg(`<path d="${BOOK}"/>${dot(18.4, 4.9, 2.1)}`),
   chisel: svg('<path d="M6.2 17.5 13.6 6.5h4.2L10.4 17.5z" fill="currentColor"/>'),
   round: svg('<circle cx="12" cy="12" r="5" fill="currentColor"/>'),
+  eye: svg('<path d="M2.6 12s3.5-6.2 9.4-6.2S21.4 12 21.4 12s-3.5 6.2-9.4 6.2S2.6 12 2.6 12z"/><circle cx="12" cy="12" r="2.8"/>'),
+  eyeOff: svg('<path d="M3.4 3.4l17.2 17.2M9.9 6.1A9.8 9.8 0 0 1 12 5.8c5.9 0 9.4 6.2 9.4 6.2a16.8 16.8 0 0 1-3.3 4M6.2 8.2A16.5 16.5 0 0 0 2.6 12s3.5 6.2 9.4 6.2c1.1 0 2.1-.2 3-.5"/>'),
+  recipe: svg('<path d="M7.2 11a3.6 3.6 0 0 1-.8-7A4.6 4.6 0 0 1 15 3.8a3.6 3.6 0 0 1 1.8 7.2v4.6H7.2zM6.4 19h11.2M7.2 15.6h9.6"/>'),
 };
 
 /** A button (or other element) shows an icon and keeps its name: for VoiceOver, and as a mouse's tooltip. */

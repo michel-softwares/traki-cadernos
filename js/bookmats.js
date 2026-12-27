@@ -89,6 +89,8 @@ export const lightUniforms = {
   shadeP1: { value: null },
   eye: { value: new THREE.Vector3(0, 0, 100) }, // the camera, in the book's frame
   toWorld: { value: new THREE.Matrix3() }, // the book's frame to the room's, for what glossy paper mirrors
+  uPageQ: { value: 1 }, // quality tier (0 leve, 1 fluido, 2 ultra) — front text stays Ultra HD in every tier
+  uMoving: { value: 0 }, // 1 while page is flipping/zooming; 0 when settled for full 4x RGSS reading sharpness
 };
 
 lightUniforms.shadeP0.value = lightUniforms.flameP0.value;
@@ -306,6 +308,8 @@ uniform vec4 flameP0;
 uniform vec3 keyE;
 uniform vec3 eye;
 uniform mat3 toWorld;
+uniform float uPageQ;
+uniform float uMoving;
 ${COMMON}
 ${YEARS_GLSL}
 ${SHADE_GLSL}
@@ -386,6 +390,18 @@ vec3 printed(sampler2D map, vec2 uv, vec3 fibres, float pulp, out vec2 press) {
   float wide = max(dot(dx, dx), dot(dy, dy));
   float fine = 0.5 * log2(wide);
   float dot1 = tex * exp2(fine); // a pixel of the screen, in cm
+  press = vec2(0.0);
+  // Fast crisp path ONLY while flipping/moving on Leve/Fluido (settled reading is ALWAYS full 4x RGSS Ultra HD!)
+  if (uMoving > 0.5 && uPageQ < 1.5) {
+    vec3 m = textureGrad(map, uv + 0.2 * gx + 0.2 * gy, 0.7 * gx, 0.7 * gy).rgb;
+    m += textureGrad(map, uv - 0.2 * gx - 0.2 * gy, 0.7 * gx, 0.7 * gy).rgb;
+    m = clamp(0.5 * m / pagePaper, vec3(0.0), vec3(1.0));
+    float sat = max(m.r, max(m.g, m.b)) - min(m.r, min(m.g, m.b));
+    float calm = mix(1.0, 0.25, smoothstep(0.08, 0.28, sat)); // keep solid coloured pages smooth instead of blotchy
+    float lay = 4.0 * (pulp + fibres.b - 1.0) * calm;
+    float least = inkBlack.x * exp(-inkBlack.z * lay) + inkBlack.y * calm * smoothstep(0.34, 0.2, fibres.b);
+    return least + (1.0 - least) * m;
+  }
   float lod = max(log2(printK.x / tex), fine);
   // four looks within the pixel, each half as wide: a single one would blur small print
   vec3 m = textureGrad(map, uv + 0.125 * gx + 0.375 * gy, 0.5 * gx, 0.5 * gy).rgb;
@@ -399,7 +415,6 @@ vec3 printed(sampler2D map, vec2 uv, vec3 fibres, float pulp, out vec2 press) {
   vec3 b = textureLod(map, uv - vec2(e.x, 0.0), lod).rgb / pagePaper;
   vec3 c = textureLod(map, uv + vec2(0.0, e.y), lod).rgb / pagePaper;
   vec3 d = textureLod(map, uv - vec2(0.0, e.y), lod).rgb / pagePaper;
-  press = vec2(0.0);
   if (printK.w > 0.0) {
     vec4 k = inkAt(vec4(a.g, b.g, c.g, d.g));
     press = printK.w / (2.0 * r) * vec2(k.x - k.y, k.z - k.w);
@@ -416,9 +431,12 @@ vec3 printed(sampler2D map, vec2 uv, vec3 fibres, float pulp, out vec2 press) {
   // (of the light coming out here, a share went in a little way off: as much of it as isn't under ink there, against
   // the clearest spot around. Where that way is less than a pixel it can't be seen, and would only blur)
   m *= 1.0 - printK.y * (1.0 - small) * (1.0 - round4 / clear);
-  float lay = 4.0 * (pulp + fibres.b - 1.0); // how thick the ink is here (about −1 … 1)
-  m = pow(m, vec3(1.0 + inkK * (fibres.b - 0.5) + 0.25 * inkBlack.z * lay));
-  float least = inkBlack.x * exp(-inkBlack.z * lay) + inkBlack.y * smoothstep(0.34, 0.2, fibres.b);
+  // Coloured illustrations/solid fills shouldn't turn into heavy cellulose blotches, even on Book wove
+  float sat = max(m.r, max(m.g, m.b)) - min(m.r, min(m.g, m.b));
+  float calm = mix(1.0, 0.22, smoothstep(0.08, 0.28, sat));
+  float lay = 4.0 * (pulp + fibres.b - 1.0) * calm; // how thick the ink is here (about −1 … 1)
+  m = pow(m, vec3(1.0 + inkK * calm * (fibres.b - 0.5) + 0.25 * inkBlack.z * lay));
+  float least = inkBlack.x * exp(-inkBlack.z * lay) + inkBlack.y * calm * smoothstep(0.34, 0.2, fibres.b);
   return least + (1.0 - least) * m;
 }
 // What was written at uv, as this paper takes it: its colour, and how much of it there is.
@@ -455,11 +473,19 @@ vec3 turned(vec3 c) {
 vec3 ground(sampler2D map, vec2 uv, float gutter, out float solid) {
   float lod = log2(max(1.0, 0.075 * float(textureSize(map, 0).y) / pageSize.y));
   vec3 g = vec3(0.0);
-  for (float k = 0.0; k < 9.0; k++) {
-    float a = 2.4 * k;
-    vec3 t = textureLod(map, uv + 0.17 * sqrt(k) * vec2(cos(a), sin(a)) / pageSize, lod).rgb;
-    if (k < 0.5) solid = t.g / pagePaper.g;
-    g = max(g, t);
+  if (uPageQ > 1.5) {
+    for (float k = 0.0; k < 9.0; k++) {
+      float a = 2.4 * k;
+      vec3 t = textureLod(map, uv + 0.17 * sqrt(k) * vec2(cos(a), sin(a)) / pageSize, lod).rgb;
+      if (k < 0.5) solid = t.g / pagePaper.g;
+      g = max(g, t);
+    }
+  } else {
+    vec3 t0 = textureLod(map, uv, lod + 0.5).rgb;
+    solid = t0.g / pagePaper.g;
+    vec3 t1 = textureLod(map, uv + vec2(0.28, 0.22) / pageSize, lod + 1.0).rgb;
+    vec3 t2 = textureLod(map, uv - vec2(0.28, 0.22) / pageSize, lod + 1.0).rgb;
+    g = max(t0, max(t1, t2));
   }
   solid = smoothstep(0.5, 0.25, solid) * smoothstep(0.045, 0.02, min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y)));
   return max(g / pagePaper, vec3(mix(0.06, 0.34, smoothstep(0.03, 0.16, gutter))));
@@ -507,45 +533,56 @@ void main() {
   pg *= pagePaper;
   float seen = smoothstep(0.032, 0.016, length(fwidth(pcm))); // (from far off the fibres can't be told apart)
   vec4 ink = front ? written(inkFront, puv, fibres, pulp.b, seen) : written(inkBack, puv, vec3(1.0 - fibres.x, fibres.yz), pulp.b, seen);
-  // (four looks around the spot: what light makes of the print on its way through)
+  // (back-side shine-through: in Ultra uses 4 taps + optional 4-tap metal-type emboss; in Leve/Fluido uses 1 hardware-blurred mipmap fetch — saves 7 4K fetches/px with zero loss of front-page sharpness)
   float dot2 = max(length(dFdx(pcm)), length(dFdy(pcm)));
   float ro = max(throughK.x, 0.5 * dot2);
-  vec2 ox = vec2(ro / pageSize.x, 0.0), oy = vec2(0.0, ro / pageSize.y);
-  vec3 f0, f1, f2, f3;
-  if (front) {
-    float lod = log2(0.8 * ro * float(textureSize(mapBack, 0).y) / pageSize.y);
-    f0 = textureLod(mapBack, sUv + ox, lod).rgb;
-    f1 = textureLod(mapBack, sUv - ox, lod).rgb;
-    f2 = textureLod(mapBack, sUv + oy, lod).rgb;
-    f3 = textureLod(mapBack, sUv - oy, lod).rgb;
-  } else {
-    float lod = log2(0.8 * ro * float(textureSize(mapFront, 0).y) / pageSize.y);
-    f0 = textureLod(mapFront, sUv + ox, lod).rgb;
-    f1 = textureLod(mapFront, sUv - ox, lod).rgb;
-    f2 = textureLod(mapFront, sUv + oy, lod).rgb;
-    f3 = textureLod(mapFront, sUv - oy, lod).rgb;
-  }
-  vec3 far = 0.25 * (f0 + f1 + f2 + f3);
-  if (throughK.y > 0.0) {
-    float hard = bore(pcm);
-    press *= mix(0.4, 1.0, hard);
-    if (hard > 0.004) {
-      // (through the sheet a letter comes out as a soft swelling, without its edges: looks further apart, and wider)
-      float rs = max(0.017, 0.65 * dot2);
-      vec2 sx = vec2(rs / pageSize.x, 0.0), sy = vec2(0.0, rs / pageSize.y);
-      vec4 k;
-      if (front) {
-        float lod = log2(rs * float(textureSize(mapBack, 0).y) / pageSize.y);
-        k = vec4(textureLod(mapBack, sUv + sx, lod).g, textureLod(mapBack, sUv - sx, lod).g, textureLod(mapBack, sUv + sy, lod).g, textureLod(mapBack, sUv - sy, lod).g);
-      } else {
-        float lod = log2(rs * float(textureSize(mapFront, 0).y) / pageSize.y);
-        k = vec4(textureLod(mapFront, sUv + sx, lod).g, textureLod(mapFront, sUv - sx, lod).g, textureLod(mapFront, sUv + sy, lod).g, textureLod(mapFront, sUv - sy, lod).g);
+  vec3 far;
+  if (uPageQ > 1.5) {
+    vec2 ox = vec2(ro / pageSize.x, 0.0), oy = vec2(0.0, ro / pageSize.y);
+    vec3 f0, f1, f2, f3;
+    if (front) {
+      float lod = log2(0.8 * ro * float(textureSize(mapBack, 0).y) / pageSize.y);
+      f0 = textureLod(mapBack, sUv + ox, lod).rgb;
+      f1 = textureLod(mapBack, sUv - ox, lod).rgb;
+      f2 = textureLod(mapBack, sUv + oy, lod).rgb;
+      f3 = textureLod(mapBack, sUv - oy, lod).rgb;
+    } else {
+      float lod = log2(0.8 * ro * float(textureSize(mapFront, 0).y) / pageSize.y);
+      f0 = textureLod(mapFront, sUv + ox, lod).rgb;
+      f1 = textureLod(mapFront, sUv - ox, lod).rgb;
+      f2 = textureLod(mapFront, sUv + oy, lod).rgb;
+      f3 = textureLod(mapFront, sUv - oy, lod).rgb;
+    }
+    far = 0.25 * (f0 + f1 + f2 + f3);
+    if (throughK.y > 0.0) {
+      float hard = bore(pcm);
+      press *= mix(0.4, 1.0, hard);
+      if (hard > 0.004) {
+        // (through the sheet a letter comes out as a soft swelling, without its edges: looks further apart, and wider)
+        float rs = max(0.017, 0.65 * dot2);
+        vec2 sx = vec2(rs / pageSize.x, 0.0), sy = vec2(0.0, rs / pageSize.y);
+        vec4 k;
+        if (front) {
+          float lod = log2(rs * float(textureSize(mapBack, 0).y) / pageSize.y);
+          k = vec4(textureLod(mapBack, sUv + sx, lod).g, textureLod(mapBack, sUv - sx, lod).g, textureLod(mapBack, sUv + sy, lod).g, textureLod(mapBack, sUv - sy, lod).g);
+        } else {
+          float lod = log2(rs * float(textureSize(mapFront, 0).y) / pageSize.y);
+          k = vec4(textureLod(mapFront, sUv + sx, lod).g, textureLod(mapFront, sUv - sx, lod).g, textureLod(mapFront, sUv + sy, lod).g, textureLod(mapFront, sUv - sy, lod).g);
+        }
+        k = smoothstep(vec4(0.08), vec4(0.6), 1.0 - k / pagePaper.g);
+        // (looking that far apart halves its slopes, which is given back here. Mirrored: what rises to its right falls to
+        // ours; and what is pressed in there stands out here)
+        vec2 out2 = hard * throughK.y / rs * vec2(k.x - k.y, k.z - k.w);
+        press += front ? vec2(out2.x, -out2.y) : -out2;
       }
-      k = smoothstep(vec4(0.08), vec4(0.6), 1.0 - k / pagePaper.g);
-      // (looking that far apart halves its slopes, which is given back here. Mirrored: what rises to its right falls to
-      // ours; and what is pressed in there stands out here)
-      vec2 out2 = hard * throughK.y / rs * vec2(k.x - k.y, k.z - k.w);
-      press += front ? vec2(out2.x, -out2.y) : -out2;
+    }
+  } else {
+    if (front) {
+      float lod = max(1.0, log2(1.4 * ro * float(textureSize(mapBack, 0).y) / pageSize.y));
+      far = textureLod(mapBack, sUv, lod).rgb;
+    } else {
+      float lod = max(1.0, log2(1.4 * ro * float(textureSize(mapFront, 0).y) / pageSize.y));
+      far = textureLod(mapFront, sUv, lod).rgb;
     }
   }
   vec4 oInk = front ? texture2D(inkBack, sUv) : texture2D(inkFront, sUv);

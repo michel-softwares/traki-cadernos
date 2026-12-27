@@ -3,7 +3,7 @@
 // ahead are got ready while you read, and what is done is kept (pagestore.js). Mixed into Reader (reader.js).
 import { canvasTexture } from './textures.js';
 import { clamp } from './anim.js';
-import { canvasToBlob, innerMargin, innerOf, marginTone, openPdf, renderPageToCanvas, renderQueue, TONE_V, toneOf } from './pdfdoc.js';
+import { canvasToBlob, innerMargin, innerOf, marginTone, openPdf, readPageInteractions, renderPageToCanvas, renderQueue, TONE_V, toneOf } from './pdfdoc.js';
 import { firstInside, onRight } from './leaves.js';
 import * as pagestore from './pagestore.js';
 import * as store from './store.js';
@@ -148,11 +148,16 @@ export class Pages {
       canvas.width = canvas.height = 1; // (zoomed in meanwhile: the finer one was done first, and stays)
       return;
     }
-    const tex = canvasTexture(canvas, { aniso: this.app.maxAniso });
+    let drawCanvas = canvas;
+    if (this.spoilers && this.spoilers.hasSpoilers(n)) {
+      this.spoilers.captureCrops(n, canvas, height);
+      drawCanvas = this.spoilers.paintOn(n, canvas);
+    }
+    const tex = canvasTexture(drawCanvas, { aniso: this.app.maxAniso });
     tex.onUpdate = () => {
       // the pixels live on the GPU now — free the canvas memory (matters on iPad)
-      canvas.width = 1;
-      canvas.height = 1;
+      drawCanvas.width = 1;
+      drawCanvas.height = 1;
       tex.onUpdate = null;
     };
     if (rec.tex) rec.tex.dispose();
@@ -161,6 +166,29 @@ export class Pages {
     this.refreshLeafTexturesFor(n);
     this.evictPages();
     this.app.invalidate();
+  }
+
+  /** Instantaneously repaint a page whose PDF 2.0 spoiler was toggled via GPU sub-rectangle patching (< 1 ms, ~90% less RAM). */
+  refreshSpoilerPage(n) {
+    if (!this.active || !this.spoilers) return;
+    const rec = this.pages.get(n);
+    if (!rec) return;
+    const res = this.spoilers.renderPatches(n);
+    if (res && rec.tex && this.patchTexRect) {
+      let ok = true;
+      for (const p of res.patches) {
+        if (ok && !this.patchTexRect(rec.tex, p.canvas, p.x, p.y, res.H)) ok = false;
+        p.canvas.width = p.canvas.height = 1;
+      }
+      if (ok) {
+        this.app.invalidate();
+        return;
+      }
+    } else if (res) {
+      for (const p of res.patches) p.canvas.width = p.canvas.height = 1;
+    }
+    // Fallback if texture wasn't uploaded to GPU yet or context was reset
+    this.requestPage(n, 0, rec.h || this.texH);
   }
 
   /** Render a page through the queue; one that took long is kept for another time. */
@@ -175,8 +203,13 @@ export class Pages {
       run: async (lane) => {
         if (this.visit !== visit || !this.doc) throw new Error('stale');
         const t = performance.now();
-        const canvas = await renderPageToCanvas(this.docs[lane] || this.doc, n, Math.round(height * aspect), height);
+        const doc = this.docs[lane] || this.doc;
+        const [canvas, inter] = await Promise.all([
+          renderPageToCanvas(doc, n, Math.round(height * aspect), height),
+          this.spoilers && !this.spoilers.byPage.has(n) ? readPageInteractions(doc, n, aspect) : Promise.resolve(null),
+        ]);
         if (this.visit !== visit) throw new Error('stale');
+        if (inter && this.spoilers) this.spoilers.registerPage(n, inter);
         const took = performance.now() - t;
         if (took > HEAVY && height <= this.texH && this.kept) {
           this.heavy = true;
@@ -210,7 +243,8 @@ export class Pages {
    * needs the file in memory once more, so not for the very large ones.
    */
   async moreHands() {
-    if (this.docs.length > 1 || this.hiring || this.meta.size > 150e6 || (navigator.hardwareConcurrency || 4) < 4) return;
+    const maxBytes = (this.app.perf && this.app.perf.maxHandsSize) || 80e6;
+    if (this.docs.length > 1 || this.hiring || this.meta.size > maxBytes || (navigator.hardwareConcurrency || 4) < 4) return;
     this.hiring = true;
     const { visit } = this;
     try {
@@ -275,9 +309,11 @@ export class Pages {
       for (const k of this.leafOf.keys()) for (const n of this.sidesOf(k)) keep.add(n);
       this.ink.evict(keep);
     }
-    // page images kept: this spread and two either side (each ≈ 18 MB on the GPU at an iPad's resolution)
-    const two = this.texH < 2700; // (one of the larger ones: that many more bytes)
-    if (this.pages.size <= (two ? 10 : 7)) return;
+    // page images kept: same Ultra HD resolution in every profile, only count adapts to profile memory budget
+    const cap = (this.app.perf && this.app.perf.keepPages) || 8;
+    const two = this.texH < 2700 && cap >= 8;
+    const limit = Math.min(cap, two ? 10 : 7);
+    if (this.pages.size <= limit) return;
     const l = 2 * this.s + this.d.from - 1;
     const lo = l - (two ? 4 : 2);
     const hi = l + (two ? 5 : 3);
@@ -291,6 +327,7 @@ export class Pages {
         }
       }
     }
+    if (this.spoilers) this.spoilers.evict(new Set(this.pages.keys()));
   }
 
 

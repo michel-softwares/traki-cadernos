@@ -30,6 +30,8 @@
   </div>
   <button type="button" id="bar-name" hidden></button>
   <div class="cap">
+    <button type="button" class="ib r" id="rb-recipes" data-i="recipe" data-n="Editar receitas" hidden></button>
+    <button type="button" class="ib r" id="rb-spoilers" data-i="eyeOff" data-n="Revelar / ocultar gabaritos (S)" aria-pressed="false" hidden></button>
     <button type="button" class="ib r" id="rb-bookmark" data-i="flag" data-n="Bookmark" aria-pressed="false"></button>
     <button type="button" class="ib" id="details-btn" data-i="info" data-n="About this book"></button>
     <button type="button" class="ib" id="light-btn" data-n="Light and room" aria-haspopup="true" aria-expanded="false"><span data-i="lamp"></span><span id="light-time"></span></button>
@@ -48,6 +50,7 @@
 <section id="empty" hidden>
   <button type="button" id="empty-add" data-i="plus" data-n="Add PDFs"></button>
   <button type="button" class="btn" id="empty-folder">Add a folder</button>
+  <button type="button" class="btn" id="empty-recipe">Criar Livrinho de Receitas</button>
 </section>
 
 <nav id="tray" aria-label="Pages and tools" hidden>
@@ -75,6 +78,7 @@
 <div class="pop menu" id="add-menu" role="menu" hidden>
   <button type="button" role="menuitem" id="add-files"><span data-i="file"></span>PDFs</button>
   <button type="button" role="menuitem" id="add-folder-btn"><span data-i="folder"></span>A folder, as a shelf</button>
+  <button type="button" role="menuitem" id="add-recipe-btn"><span data-i="recipe"></span>Livrinho de Receitas</button>
 </div>
 
 <div class="pop" id="arrange-pop" aria-label="Arrange the shelf" hidden>

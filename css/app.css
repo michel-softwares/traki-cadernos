@@ -1668,3 +1668,367 @@ body[data-mode='reading'] #empty {
     animation-duration: 0.01s !important;
   }
 }
+
+/* ------------------------------------------------------------------ performance profile & FPS HUD */
+.perf-seg button {
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+#perf-hud {
+  position: fixed;
+  left: 14px;
+  bottom: 14px;
+  z-index: 60;
+  padding: 5px 10px;
+  border-radius: 999px;
+  font: 600 11px/1.2 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.01em;
+  color: var(--fg);
+  background: color-mix(in srgb, var(--panel) 84%, transparent);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.14), inset 0 0 0 1px color-mix(in srgb, var(--fg) 14%, transparent);
+  pointer-events: none;
+  user-select: none;
+}
+#perf-hud[data-state='high'] {
+  color: #16804b;
+}
+#perf-hud[data-state='mid'] {
+  color: #a16207;
+}
+#perf-hud[data-state='low'] {
+  color: #b91c1c;
+}
+#perf-hud[data-state='idle'] {
+  opacity: 0.72;
+}
+body[data-theme='dark'] #perf-hud[data-state='high'] {
+  color: #4ade80;
+}
+body[data-theme='dark'] #perf-hud[data-state='mid'] {
+  color: #facc15;
+}
+body[data-theme='dark'] #perf-hud[data-state='low'] {
+  color: #f87171;
+}
+
+/* ------------------------------------------------------------------ 7 physical book format chips */
+.kinds {
+  display: grid !important;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  align-items: stretch;
+}
+.kinds .btn {
+  grid-column: 1 / -1;
+  margin-top: 2px;
+}
+.kind-chip {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 4px 5px;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  color: var(--fg);
+  cursor: pointer;
+  font: inherit;
+  transition: background 0.15s ease, box-shadow 0.15s ease;
+}
+.kind-chip:hover {
+  background: var(--fill);
+}
+.kind-chip[aria-checked='true'] {
+  background: var(--fill2);
+  box-shadow: inset 0 0 0 1.8px var(--fg);
+}
+.kind-chip .pic.cloth {
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  flex: none;
+  pointer-events: none;
+}
+.kind-chip small {
+  font-size: 11px;
+  line-height: 1.15;
+  text-align: center;
+  opacity: 0.9;
+}
+/* Smooth printed covers (Brochura, Revistinha, Gibi, Mangá) have NO linen/leather grain overlay */
+.cloth[data-kind='paperback']::after,
+.cloth[data-kind='magazine']::after,
+.cloth[data-kind='comic']::after,
+.cloth[data-kind='manga']::after {
+  background-image: linear-gradient(135deg, rgba(255, 255, 255, 0.32) 0%, rgba(255, 255, 255, 0.04) 45%, rgba(0, 0, 0, 0.14) 100%) !important;
+  mix-blend-mode: normal !important;
+}
+.cloth[data-kind='comic']::after,
+.cloth[data-kind='magazine']::after {
+  background-image: linear-gradient(125deg, rgba(255, 255, 255, 0.52) 0%, rgba(255, 255, 255, 0.08) 38%, rgba(0, 0, 0, 0.12) 100%) !important;
+}
+
+/* ------------------------------------------------------------------ Night-Kitchen Recipe Studio Modal */
+#recipe-studio {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  display: grid;
+  place-items: center;
+  padding: 18px;
+}
+#recipe-studio .rs-backdrop {
+  position: absolute;
+  inset: 0;
+  background: rgba(18, 12, 8, 0.56);
+  backdrop-filter: blur(8px);
+}
+#recipe-studio .rs-dialog {
+  position: relative;
+  width: min(980px, 100%);
+  max-height: min(88vh, 840px);
+  display: flex;
+  flex-direction: column;
+  border-radius: 22px;
+  background: var(--panel);
+  color: var(--fg);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.35), inset 0 0 0 1px color-mix(in srgb, var(--fg) 12%, transparent);
+  overflow: hidden;
+}
+#recipe-studio .rs-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 18px;
+  border-bottom: 1px solid color-mix(in srgb, var(--fg) 10%, transparent);
+  flex-wrap: wrap;
+}
+#recipe-studio .rs-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1;
+  min-width: 260px;
+  flex-wrap: wrap;
+}
+#recipe-studio .rs-badge {
+  font-size: 12px;
+  font-weight: 700;
+  padding: 5px 10px;
+  border-radius: 999px;
+  background: #7b4b32;
+  color: #f8ecd4;
+  white-space: nowrap;
+}
+#recipe-studio .rs-brand input {
+  flex: 1;
+  min-width: 150px;
+  padding: 7px 11px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--fg) 16%, transparent);
+  background: color-mix(in srgb, var(--bg) 65%, transparent);
+  color: var(--fg);
+  font: 600 14px/1.3 inherit;
+}
+#recipe-studio .rs-actions {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+#recipe-studio .rs-cover-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 18px;
+  font-size: 12px;
+  color: var(--text2);
+  border-bottom: 1px solid color-mix(in srgb, var(--fg) 8%, transparent);
+}
+#recipe-studio .rs-colors {
+  display: flex;
+  gap: 8px;
+}
+#recipe-studio .rs-swatch {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: 2px solid transparent;
+  background: var(--c);
+  cursor: pointer;
+}
+#recipe-studio .rs-swatch[aria-pressed='true'] {
+  border-color: var(--fg);
+  transform: scale(1.12);
+}
+#recipe-studio .rs-body {
+  display: grid;
+  grid-template-columns: 230px 1fr;
+  min-height: 0;
+  flex: 1;
+}
+#recipe-studio .rs-sidebar {
+  border-right: 1px solid color-mix(in srgb, var(--fg) 10%, transparent);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: 12px;
+  gap: 10px;
+}
+#recipe-studio .rs-side-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 13px;
+}
+#recipe-studio .rs-side-head .btn {
+  padding: 5px 10px;
+  min-height: 30px;
+  font-size: 12px;
+}
+#recipe-studio #rs-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+#recipe-studio .rs-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  color: var(--fg);
+  text-align: left;
+  cursor: pointer;
+}
+#recipe-studio li.active .rs-item {
+  background: var(--fill2);
+}
+#recipe-studio .rs-num {
+  font: 700 12px/1 ui-monospace, monospace;
+  color: #b94e38;
+}
+#recipe-studio .rs-item-t {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+#recipe-studio .rs-item-t b {
+  font-size: 13px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#recipe-studio .rs-item-t small {
+  font-size: 11px;
+  opacity: 0.7;
+}
+#recipe-studio .rs-form {
+  padding: 16px 20px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+#recipe-studio .rs-row {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+#recipe-studio .rs-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  flex: 1;
+  min-width: 170px;
+  font-size: 12px;
+  color: var(--text2);
+}
+#recipe-studio .rs-field input,
+#recipe-studio .rs-field textarea {
+  padding: 9px 11px;
+  border-radius: 11px;
+  border: 1px solid color-mix(in srgb, var(--fg) 16%, transparent);
+  background: color-mix(in srgb, var(--bg) 55%, transparent);
+  color: var(--fg);
+  font: 400 13.5px/1.45 inherit;
+  resize: vertical;
+}
+#recipe-studio .rs-photo-ctl {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+#recipe-studio .rs-upload {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+#recipe-studio .rs-photo-prev img {
+  max-height: 120px;
+  border-radius: 10px;
+  object-fit: cover;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.16);
+}
+#recipe-studio .rs-papers,
+#recipe-studio .rs-stickers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+#recipe-studio .rs-paper-btn {
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1.5px solid color-mix(in srgb, var(--fg) 16%, transparent);
+  background: var(--pbg);
+  color: #2b1e15;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+#recipe-studio .rs-paper-btn[aria-pressed='true'] {
+  border-color: #8d482b;
+  box-shadow: 0 0 0 2px rgba(141, 72, 43, 0.25);
+}
+#recipe-studio .rs-sticker-btn {
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--fg) 15%, transparent);
+  background: color-mix(in srgb, var(--bg) 50%, transparent);
+  color: var(--fg);
+  font-size: 12px;
+  cursor: pointer;
+}
+#recipe-studio .rs-sticker-btn[aria-pressed='true'] {
+  background: #8d482b;
+  color: #fff9ef;
+  border-color: #8d482b;
+}
+#recipe-studio .rs-form-foot {
+  display: flex;
+  justify-content: flex-end;
+  padding-top: 6px;
+}
+@media (max-width: 720px) {
+  #recipe-studio .rs-body {
+    grid-template-columns: 1fr;
+  }
+  #recipe-studio .rs-sidebar {
+    border-right: 0;
+    border-bottom: 1px solid color-mix(in srgb, var(--fg) 10%, transparent);
+    max-height: 155px;
+  }
+}

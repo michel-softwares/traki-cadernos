@@ -11,7 +11,7 @@
 
 import * as THREE from 'three';
 import { clamp } from './anim.js';
-import { bindingKind, makeSkin, setBindingArt, setBindingKind } from './binding.js';
+import { BINDINGS, bindingKind, makeSkin, setBindingArt, setBindingKind } from './binding.js';
 import { PAGE_EDGE } from './bookmats.js';
 import { leavesOf } from './leaves.js';
 import { knocked } from './years.js';
@@ -20,32 +20,56 @@ import { bandPicture } from './textures.js';
 
 export const SHELF_SCALE = 0.8;
 
-/** calRel: the paper's thickness relative to Folio's own book wove (1), see paper.js; from: the page its leaves begin with (leaves.js). */
-export function bookDims(pages, aspect, calRel = 1, from = 1) {
+/** calRel: the paper's thickness relative to Folio's own book wove (1), see paper.js; from: the page its leaves begin with (leaves.js); kind: binding format (binding.js). */
+export function bookDims(pages, aspect, calRel = 1, from = 1, kind = 'cloth') {
+  const spec = BINDINGS[kind] || BINDINGS.cloth;
+  const g = spec.geom;
   aspect = clamp(aspect || 0.7, 0.42, 2.2);
-  let Hp = 22.6;
+  const hScale = g.heightScale || 1;
+  let Hp = 22.6 * hScale;
   let Wp = Hp * aspect;
-  if (Wp > 17.4) {
-    Wp = 17.4;
+  const maxW = 17.4 * hScale;
+  if (Wp > maxW) {
+    Wp = maxW;
     Hp = Wp / aspect;
   }
-  const ov = 0.36; // board overhang beyond the leaves
-  const bt = 0.2; // board thickness
-  const jb = 0.3; // half the joint gap between boards at the spine
-  const tp = clamp(0.55 + pages * 0.0082 * calRel, 0.7, 5.6); // text block thickness
+  const ov = g.ov; // board overhang beyond the leaves (≈0 for magazines/comics/paperbacks)
+  const bt = g.bt; // cover thickness (thin card/gloss paper vs thick hardcover board)
+  const jb = g.jb; // half the joint gap between boards at the spine
+  const groove = g.groove; // French groove depth (0 for smooth paperback/magazine spines)
+  const tp = clamp(g.baseTp + pages * 0.0082 * calRel, g.minTp, 5.6); // text block thickness
   const leaves = leavesOf(pages, from);
   const Hc = Hp + 2 * ov;
   const Wc = Wp + ov - jb;
   const T = tp + 2 * bt;
-  // the block is rounded and backed: its spine bulges out and its fore-edge is hollow by as much (as modelled
-  // in tools/blender/old/folio_book.py), more for a thicker book
-  const rd = clamp(0.11 * tp + 0.1, 0.1, 0.5);
-  const d = { pages, from, aspect, calRel, Hp, Wp, ov, bt, jb, tp, leaves, Hc, Wc, T, rd };
+  // rounded & backed for hardcovers; nearly flat square/saddle-stitched spine for magazines/comics/paperbacks
+  const rd = clamp(g.roundK * tp + (g.roundK > 0.05 ? 0.1 : 0.015), g.roundK > 0.05 ? 0.1 : 0.015, 0.5);
+  const d = {
+    kind: BINDINGS[kind] ? kind : 'cloth',
+    pages,
+    from,
+    aspect,
+    calRel,
+    Hp,
+    Wp,
+    ov,
+    bt,
+    jb,
+    groove,
+    headband: !!g.headband,
+    rings: !!g.rings,
+    tp,
+    leaves,
+    Hc,
+    Wc,
+    T,
+    rd,
+  };
   // the shut spine: its outer extent and its arc (the spine's artwork is laid out for that width)
   const c = spineCurve(d, Math.PI, 0);
   d.arc = c.outerArc;
   // closed-book bounding box (book frame) → centre used as the rotation pivot on the shelf
-  const minX = Math.min(-0.42, c.minX);
+  const minX = Math.min(g.roundK > 0.05 ? -0.42 : -0.15, c.minX);
   const maxX = jb + Wc;
   d.center = new THREE.Vector3((minX + maxX) / 2, 0, tp / 2);
   d.closedW = maxX - minX;
@@ -98,7 +122,8 @@ function spineCurve(d, angle, o) {
   const L = arc[SPINE_NS] || 1;
   // the outer surface: half the spine's thickness out, less the groove near each end
   const half = bt / 2;
-  const dips = arc.map((a) => grooveDip(a) + grooveDip(L - a));
+  const gd = d.groove ?? GROOVE.depth;
+  const dips = arc.map((a) => (gd > 0 ? grooveDip(a, gd) + grooveDip(L - a, gd) : 0));
   let outerArc = 0;
   let minX = Infinity;
   let prev = null;
@@ -113,9 +138,9 @@ function spineCurve(d, angle, o) {
 }
 
 /** How far the cloth dips into the French groove at arc distance a from a board. */
-function grooveDip(a) {
+function grooveDip(a, depth = GROOVE.depth) {
   const t = (a - GROOVE.at) / GROOVE.width;
-  return GROOVE.depth * Math.exp(-t * t);
+  return depth * Math.exp(-t * t);
 }
 
 // ------------------------------------------------------------------------------------------- block
@@ -425,7 +450,9 @@ const BOARD_ARC = 6;
 
 export function boardGeometry(W, H, bt, fore, hurt = null) {
   const h = bt / 2;
-  const E = BOARD_EDGE;
+  const E = Math.min(BOARD_EDGE, h * 0.82);
+  const rc = Math.min(BOARD_RC, Math.max(0.03, bt * 0.9));
+  const rs = Math.min(BOARD_RS, Math.max(0.02, bt * 0.45));
   // the outline round the corners, CCW seen from +z: (+x,−y) → (+x,+y) → (−x,+y) → (−x,−y)
   const corners = [
     [1, -1, -Math.PI / 2],
@@ -435,7 +462,7 @@ export function boardGeometry(W, H, bt, fore, hurt = null) {
   ];
   const outline = []; // { cx, cy, r, dx, dy }
   for (const [sx, sy, a0] of corners) {
-    const r = sx === fore ? BOARD_RC : BOARD_RS;
+    const r = sx === fore ? rc : rs;
     const cx = sx * (W / 2 - r);
     const cy = sy * (H / 2 - r);
     for (let k = 0; k <= BOARD_ARC; k++) {
@@ -537,7 +564,7 @@ export class BookModel {
     this.front.position.set(d.jb + d.Wc / 2, 0, d.tp + d.bt / 2);
     this.front.rotation.y = Math.PI;
     this.block = new THREE.Mesh(blockGeometry(d), mats.edge);
-    this.spine = new SpineMesh(d, mats.spine, mats.cloth, mats.headband);
+    this.spine = new SpineMesh(d, mats.spine, mats.cloth, d.headband ? mats.headband : null);
     this.spine.update(Math.PI, 0);
     this.group.add(this.back, this.front, this.block, this.spine.mesh);
     if (this.spine.band) this.group.add(this.spine.band.mesh);

@@ -87,14 +87,19 @@ async function bound(tex, look, h, cmW, cmH) {
   x.imageSmoothingQuality = 'high';
   x.drawImage(art, 0, -c.height, c.width, c.height);
   x.restore();
-  grain ??= load('bindings').catch(() => null);
-  const g = await grain;
-  if (g) {
-    x.globalCompositeOperation = 'multiply';
-    const s = g.height;
-    const k = bindingKind(look) === 'leather' ? 1 : 0;
-    const t = Math.round(s * 0.9);
-    for (let yy = 0; yy < c.height; yy += t) for (let xx = 0; xx < c.width; xx += t) x.drawImage(g, k * s, 0, s, s, xx, yy, t, t);
+  const kind = bindingKind(look);
+  if (kind === 'cloth' || kind === 'leather' || kind === 'recipe') {
+    grain ??= load('bindings').catch(() => null);
+    const g = await grain;
+    if (g) {
+      x.globalCompositeOperation = 'multiply';
+      x.globalAlpha = kind === 'recipe' ? 0.45 : 1;
+      const s = g.height;
+      const k = kind === 'cloth' ? 0 : 1;
+      const t = Math.round(s * 0.9);
+      for (let yy = 0; yy < c.height; yy += t) for (let xx = 0; xx < c.width; xx += t) x.drawImage(g, k * s, 0, s, s, xx, yy, t, t);
+      x.globalAlpha = 1;
+    }
   }
   return c;
 }
@@ -109,7 +114,7 @@ function blank(h, aspect) {
   return c;
 }
 
-const dimsOf = (app, meta) => bookDims(meta.pages, meta.aspect, app.paperFor(meta).calRel);
+const dimsOf = (app, meta) => bookDims(meta.pages, meta.aspect, app.paperFor(meta).calRel, 1, bindingKind(meta.look));
 
 /** A book's front cover as `look` binds it. */
 export async function coverPic(app, meta, look, h) {

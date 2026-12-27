@@ -8,11 +8,14 @@ export class ShelfUI {
     const app = this.app;
     const files = () => (this.toggleAddMenu(false), app.pickFiles());
     const folder = () => (this.toggleAddMenu(false), app.pickFolder());
+    const recipe = () => (this.toggleAddMenu(false), app.newRecipeBook());
     $('add-btn').addEventListener('click', () => this.toggleAddMenu());
     $('add-files').addEventListener('click', files);
     $('add-folder-btn').addEventListener('click', folder);
+    $('add-recipe-btn').addEventListener('click', recipe);
     $('empty-add').addEventListener('click', files);
     $('empty-folder').addEventListener('click', folder);
+    $('empty-recipe').addEventListener('click', recipe);
 
     $('sort-btn').addEventListener('click', () => this.toggleArrangePop());
     const menu = (box, list, attr) =>

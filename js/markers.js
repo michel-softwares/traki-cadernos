@@ -26,13 +26,19 @@ export function flagsOf(meta) {
   const out = [];
   const nums = new Numbers(meta);
   const names = meta.flagNames || {};
-  for (const s of meta.bookmarks || []) {
-    if (!(s >= 0 && s <= leaves)) continue;
+  const list = [...(meta.bookmarks || [])].filter((s) => s >= 0 && s <= leaves).sort((a, b) => a - b);
+  const seq = !!meta.recipeBook; // Night-Kitchen sequential left-to-right tabs (01, 02, 03...)
+  list.forEach((s, idx) => {
     const k = s < leaves ? s : leaves - 1;
     const page = pageOf(from, pages, s);
-    out.push({ key: 'b' + s, kind: 'bookmark', k, page, label: nums.name(page), name: names[s] || '', spread: s, tone: TONES[0], front: s < leaves, u: slot(k, 0.5) });
-  }
-  [...out].sort((a, b) => a.u - b.u).forEach((f, i) => (f.tone = TONES[i % TONES.length]));
+    const u = seq
+      ? list.length <= 1
+        ? 0.25
+        : 0.16 + (0.68 * idx) / Math.max(1, list.length - 1)
+      : slot(k, 0.5);
+    out.push({ key: 'b' + s, kind: 'bookmark', k, page, label: nums.name(page), name: names[s] || '', spread: s, tone: TONES[idx % TONES.length], front: s < leaves, u });
+  });
+  if (!seq) [...out].sort((a, b) => a.u - b.u).forEach((f, i) => (f.tone = TONES[i % TONES.length]));
   return out.sort((a, b) => a.k - b.k);
 }
 

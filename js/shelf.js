@@ -7,7 +7,7 @@
 
 import * as THREE from 'three';
 import { ageBookMaterials, BookModel, bookDims, makeBookMaterials, restyleBookMaterials, SHELF_SCALE } from './book3d.js';
-import { makeSkin, setBindingArt } from './binding.js';
+import { makeSkin, setBindingArt, bindingKind } from './binding.js';
 import { GATES } from './roomlight.js';
 import { PAGE_EDGE } from './bookmats.js';
 import { seedOf } from './years.js';
@@ -125,9 +125,10 @@ export class Shelf {
     const rows = layout.rows.map((lr) => {
       const entries = lr.metas.map((meta) => {
         let e = this.all.get(meta.id);
-        // a new page count, shape or paper thickness (or edges going gilt) means a new model
+        // a new page count, shape, binding format or paper thickness (or edges going gilt) means a new model
         const pr = this.app.paperFor(meta);
-        if (e && (e.d.pages !== meta.pages || e.d.from !== fromOf(meta) || e.d.aspect !== bookDims(meta.pages, meta.aspect).aspect || Math.abs(e.d.calRel - pr.calRel) > 1e-6 || e.paperEdge !== pr.edge)) {
+        const kind = bindingKind(meta.look);
+        if (e && (e.d.pages !== meta.pages || e.d.from !== fromOf(meta) || e.d.kind !== kind || e.d.aspect !== bookDims(meta.pages, meta.aspect, pr.calRel, fromOf(meta), kind).aspect || Math.abs(e.d.calRel - pr.calRel) > 1e-6 || e.paperEdge !== pr.edge)) {
           this.disposeEntry(e);
           e = null;
         }
@@ -202,7 +203,7 @@ export class Shelf {
   /** A title on the shelf: its size and place; the book itself is built when it comes near (buildModel). */
   buildEntry(meta) {
     const pr = this.app.paperFor(meta);
-    const d = bookDims(meta.pages, meta.aspect, pr.calRel, fromOf(meta));
+    const d = bookDims(meta.pages, meta.aspect, pr.calRel, fromOf(meta), bindingKind(meta.look));
     const slot = new THREE.Group();
     slot.scale.setScalar(S);
     this.group.add(slot);
@@ -266,7 +267,7 @@ export class Shelf {
       metas.push({ pages: 160 + ((i * 97) % 300), aspect: 0.66 + (i % 3) * 0.03 });
     }
     for (let i = 0; i < metas.length; i++) {
-      const d = bookDims(metas[i].pages, metas[i].aspect);
+      const d = bookDims(metas[i].pages, metas[i].aspect, 1, 1, bindingKind(metas[i].look));
       const tone = [0xdcd9d1, 0xd5d1c8, 0xe0ddd5, 0xd2cec4][i % 4];
       const mat = makeSkin({ color: tone, rough: 0.9 });
       const mats = { cover: mat, back: mat, cloth: mat, endpaper: mat, spine: mat, edge: mat };
@@ -398,7 +399,7 @@ export class Shelf {
   pickFlag(x, y) {
     const e = this.entries[this.selected];
     if (!e || this.lift || this.dragging) return null;
-    const hit = pickBox(this.flagBoxes(e), x, y, this.app.isTouch ? 10 : 4);
+    const hit = pickBox(this.flagBoxes(e), x, y, this.app.isTouch ? 12 : 10);
     return hit ? { entry: e, flag: hit.flag } : null;
   }
 

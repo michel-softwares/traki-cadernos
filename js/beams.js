@@ -63,7 +63,8 @@ export class Beams {
     if (!map) this.load(renderer, light.id);
     if (!map || map === 'loading') return;
     const live = light.lively;
-    const now = `${light.id}${light.side}${live > 0.01 ? Math.floor(light.time * 16) : live}`;
+    const rate = (this.app.perf && this.app.perf.beamFps) || 60;
+    const now = `${light.id}${light.side}${live > 0.01 ? Math.floor(light.time * rate) : live}`;
     if (now === this.shown) return;
     this.shown = now;
     const m = (this.mats[light.id] ||= new THREE.ShaderMaterial({ uniforms: { map: { value: map }, t: { value: 0 }, live: { value: 1 }, flip: { value: -1 } }, vertexShader: VERT, fragmentShader: FRAG[light.id], depthTest: false, depthWrite: false }));

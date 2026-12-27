@@ -80,6 +80,14 @@ export class Gestures {
   }
 
 
+  /** Is there a PDF 2.0 spoiler or clickable link at screen point (x, y)? */
+  hitInteractive(x, y) {
+    if (!this.active || this.phase !== 'reading' || this.tool || !this.spoilers) return null;
+    const hit = this.hitPage(x, y);
+    if (!hit) return null;
+    return this.spoilers.hit(hit.page, hit.u, hit.v);
+  }
+
   /** Is there a page to be taken hold of here? */
   hitBook(x, y) {
     return this.phase === 'reading' && !!(this.hitPage(x, y) || this.hitEdge(x, y));
@@ -183,7 +191,8 @@ export class Gestures {
     }
     const hit = this.hitPage(e.clientX, e.clientY);
     this.armHold(hit, p);
-    if (hit && hit.uvx > 0.78 && !zoomed && !this.fan) {
+    const overInteractive = !this.tool && hit && this.spoilers && this.spoilers.hit(hit.page, hit.u, hit.v);
+    if (hit && hit.uvx > 0.78 && !zoomed && !this.fan && !overInteractive) {
       // grabbed near the fore-edge: lift the leaf right away
       const dir = hit.front ? +1 : -1;
       if (this.startDrag(dir, e.clientX, e.clientY)) {
@@ -422,6 +431,18 @@ export class Gestures {
       this.app.flagTap({ entry: this.entry, flag: fl }, 'reader');
       return;
     }
+    const inter = this.hitInteractive(x, y);
+    if (inter) {
+      this.app.clearPeek();
+      if (inter.kind === 'spoiler') {
+        const opened = this.spoilers.toggle(inter.spoiler, inter.page);
+        this.app.ui.toast(opened ? 'Gabarito revelado · clique em OCULTAR para esconder' : 'Gabarito ocultado', 1600);
+      } else if (inter.kind === 'link') {
+        window.open(inter.url, '_blank', 'noopener');
+        this.app.ui.toast('Abrindo link do caderno…', 1600);
+      }
+      return;
+    }
     this.app.clearPeek();
     const now = at || performance.now();
     // Twice on the text: closer, or back. The first tap has been answered already (nobody waits for a page to turn), so
@@ -470,7 +491,14 @@ export class Gestures {
   /** The mouse over the open book: only the page edge under it answers, the book itself lies still. */
   mouseHover(x, y) {
     const h = this.hover;
-    if (this.pickFlag(x, y)) {
+    const fl = this.pickFlag(x, y);
+    this.app.flagHover(fl ? { entry: this.entry, flag: fl } : null, 'reader');
+    if (fl) {
+      h.target = 0;
+      this.app.canvas.style.cursor = 'pointer';
+      return;
+    }
+    if (this.hitInteractive(x, y)) {
       h.target = 0;
       this.app.canvas.style.cursor = 'pointer';
       return;

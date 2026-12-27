@@ -306,6 +306,11 @@ export class Stage {
     this.fine = small();
     this.coarse = small(); // while the books rush past
     this.rush = false;
+    this.maxBoxes = 14;
+    this.scaleDiv = 5;
+    this.maxW = 512;
+    this.rushSkip = 2;
+    this._rushTick = 0;
     const v4 = () => Array.from({ length: MAX }, () => new THREE.Vector4());
     this.uniforms = {
       ...roomLight,
@@ -404,17 +409,27 @@ void main() {
     this.mesh.visible = k > 0.004;
   }
 
+  setQuality(p) {
+    this.maxBoxes = Math.min(MAX, p.stageMaxBoxes || 14);
+    this.scaleDiv = p.stageDiv || 5;
+    this.maxW = p.stageMaxW || 512;
+    this.rushSkip = p.stageRushSkip || 2;
+    this._rushTick = 0;
+    this.stale = true;
+  }
+
   /** The books rush past, too fast to see how fine their shade on the ground is: half as fine will do. */
   set rushing(on) {
     if (on === this.rush) return;
     this.rush = on;
+    this._rushTick = 0;
     this.stale = true;
   }
 
   /** The books: [{ x, z, yaw, w, t (half its width and thickness; -1: it's round), y0, y1, color }] in the room's units. */
   lay(books) {
     const u = this.uniforms;
-    const n = Math.min(MAX, books.length);
+    const n = Math.min(this.maxBoxes, books.length);
     for (let i = 0; i < n; i++) {
       const b = books[i];
       u.boxA.value[i].set(b.x, b.z, Math.cos(b.yaw), Math.sin(b.yaw));
@@ -441,10 +456,11 @@ void main() {
     this.app.palette.under(u);
     u.levels.value.copy(roomLight.dome.value).divide(_day.set(...DAY.dome)).divideScalar(roomLight.dome.value.y / DAY.dome[1] || 1);
     if (!this.stale) return;
+    if (this.rush && this.rushSkip > 1 && this._rushTick++ % this.rushSkip !== 0) return;
     this.stale = false;
     const { width, height } = renderer.domElement;
     const small = this.rush ? this.coarse : this.fine;
-    const w = Math.max(64, Math.round(Math.min(720, width / 4) / (this.rush ? 2 : 1)));
+    const w = Math.max(64, Math.round(Math.min(this.maxW, width / this.scaleDiv) / (this.rush ? 2 : 1)));
     const h = Math.max(64, Math.round((w * height) / width));
     if (small.width !== w || small.height !== h) small.setSize(w, h);
     [u.tShare.value, u.tMirror.value] = small.textures;
